@@ -30,7 +30,8 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	// This fork publishes the matching release assets under its own repository.
+	githubRepo = "Ciciy-l/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -600,12 +601,18 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	var cached struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}
 	if err := json.Unmarshal([]byte(data), &cached); err != nil {
 		return nil, err
+	}
+	// The Redis cache may be shared with an upstream instance. Never reuse an
+	// update response fetched from another repository (including legacy data).
+	if cached.Repository != githubRepo {
+		return nil, fmt.Errorf("cached update repository mismatch")
 	}
 
 	if time.Now().Unix()-cached.Timestamp > updateCacheTTL {
@@ -624,10 +631,12 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}{
+		Repository:  githubRepo,
 		Latest:      info.LatestVersion,
 		ReleaseInfo: info.ReleaseInfo,
 		Timestamp:   time.Now().Unix(),
@@ -650,7 +659,35 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
+	// Fork builds sharing the same upstream version carry a numeric revision.
+	// Preserve upstream behaviour for versions without this suffix.
+	currentRevision := forkRevision(current)
+	latestRevision := forkRevision(latest)
+	if currentRevision < latestRevision {
+		return -1
+	}
+	if currentRevision > latestRevision {
+		return 1
+	}
 	return 0
+}
+
+// forkRevision recognises the exact suffix used by our releases.
+func forkRevision(version string) int {
+	_, suffix, found := strings.Cut(version, "-ciciy.")
+	if !found || suffix == "" {
+		return 0
+	}
+	for _, char := range suffix {
+		if char < '0' || char > '9' {
+			return 0
+		}
+	}
+	revision, err := strconv.Atoi(suffix)
+	if err != nil || revision < 1 {
+		return 0
+	}
+	return revision
 }
 
 func parseVersion(v string) [3]int {

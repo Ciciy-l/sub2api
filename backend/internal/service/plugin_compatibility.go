@@ -29,7 +29,14 @@ func EvaluatePluginCompatibility(manifest PluginManifest, host PluginHostInfo) P
 		result.Message = "插件协议版本与当前 Sub2API 不兼容"
 		return result
 	}
-	if !matchesSemverRange(host.Version, manifest.Requires.Sub2API) {
+	compatibilityVersion := host.Version
+	if forkRevision(host.Version) > 0 {
+		// The fork suffix denotes our revision of the same upstream API.
+		// Only the range check uses the base version; the explicit tested list
+		// below still reports the fork as untested unless the author tested it.
+		compatibilityVersion, _, _ = strings.Cut(host.Version, "-ciciy.")
+	}
+	if !matchesSemverRange(compatibilityVersion, manifest.Requires.Sub2API) {
 		result.Status = "incompatible"
 		result.Message = fmt.Sprintf("当前 Sub2API %s 不满足插件要求 %s", host.Version, manifest.Requires.Sub2API)
 		return result

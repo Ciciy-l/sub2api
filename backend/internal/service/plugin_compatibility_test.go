@@ -39,6 +39,17 @@ func TestEvaluatePluginCompatibilityRejectsProtocolMismatch(t *testing.T) {
 	assert.Equal(t, "incompatible", result.Status)
 }
 
+func TestForkVersionUsesUpstreamRangeButIsNotClaimedTested(t *testing.T) {
+	manifest := testPluginManifest(nil)
+	manifest.Requires.Sub2API = ">=0.2.30 <0.3.0"
+	manifest.Requires.TestedSub2APIVersions = []string{"0.2.30"}
+
+	result := EvaluatePluginCompatibility(manifest, PluginHostInfo{Version: "0.2.30-ciciy.1"})
+	require.True(t, result.Compatible)
+	assert.False(t, result.Tested)
+	assert.Equal(t, "untested", result.Status)
+}
+
 func TestMatchesSemverRange(t *testing.T) {
 	assert.True(t, matchesSemverRange("0.1.179", ">=0.1.170, <0.2.0"))
 	assert.True(t, matchesSemverRange("v1.2.3", "=1.2.3"))

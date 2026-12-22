@@ -50,6 +50,26 @@ See [APPLE_CONTAINER.md](./APPLE_CONTAINER.md) for configuration, upgrades, pers
 
 ## Docker Deployment (Recommended)
 
+### Read-only worker verification before a binary switch
+
+When a deployment uses the built-in supervisor, verify the executable that is
+actually serving traffic before and after replacing a binary:
+
+\`\`\`bash
+deploy/verify-worker-process.sh \\
+  --container sub2api \\
+  --expected-worker-sha <sha256> \\
+  --wait-seconds 30
+\`\`\`
+
+The checker uses the host Docker process table and host \`/proc/<pid>/exe\`.
+It reports the PID 1 supervisor separately, follows worker PID changes during
+blue-green replacement, and fails closed on inaccessible files, missing workers,
+or any hash mismatch. It is read-only and does not change container or
+application permissions. The expected hash should come from a verified binary
+saved outside the container before a switch; keep the previous binary for
+rollback.
+
 ### Method 1: One-Click Deployment (Recommended)
 
 Use the automated preparation script for the easiest setup:

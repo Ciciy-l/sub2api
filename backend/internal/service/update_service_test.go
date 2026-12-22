@@ -41,14 +41,70 @@ type updateServiceGitHubClientStub struct {
 	release        *GitHubRelease
 	recentReleases []*GitHubRelease
 	recentErr      error
+	latestRepo     string
+	recentRepo     string
 }
 
-func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchLatestRelease(_ context.Context, repo string) (*GitHubRelease, error) {
+	s.latestRepo = repo
 	return s.release, nil
 }
 
-func (s *updateServiceGitHubClientStub) FetchRecentReleases(context.Context, string, int) ([]*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchRecentReleases(_ context.Context, repo string, _ int) ([]*GitHubRelease, error) {
+	s.recentRepo = repo
 	return s.recentReleases, s.recentErr
+}
+
+func TestForkUpdateUsesOwnRepositoryAndIgnoresLegacyCache(t *testing.T) {
+	cache := &updateServiceCacheStub{data: `{"latest":"9.9.9","timestamp":9999999999}`}
+	client := &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.30-ciciy.2"}}
+	svc := NewUpdateService(cache, client, "0.2.30-ciciy.1", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, "Ciciy-l/sub2api", client.latestRepo)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, "0.2.30-ciciy.2", info.LatestVersion)
+	require.Contains(t, cache.data, `"repository":"Ciciy-l/sub2api"`)
+
+	_, err = svc.ListRollbackVersions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "Ciciy-l/sub2api", client.recentRepo)
+}
+
+func TestForkVersionComparison(t *testing.T) {
+	require.Less(t, compareVersions("0.2.30-ciciy.1", "0.2.30-ciciy.2"), 0)
+	require.Less(t, compareVersions("0.2.30-ciciy.2", "0.2.30-ciciy.10"), 0)
+	require.Less(t, compareVersions("0.2.30-ciciy.10", "0.2.31-ciciy.1"), 0)
+	require.Equal(t, 0, compareVersions("0.2.30-ciciy.2", "v0.2.30-ciciy.2"))
+	require.Equal(t, 0, compareVersions("0.2.30-rc1", "0.2.30"))
+	require.Less(t, compareVersions("0.2.32-ciciy.1", "0.2.32-ciciy.2"), 0)
+	require.Greater(t, compareVersions("0.2.32-ciciy.1", "0.2.30-ciciy.2"), 0)
+}
+
+func TestForkUpdateIgnoresOtherRepositoryCache(t *testing.T) {
+	cache := &updateServiceCacheStub{data: `{"repository":"Wei-Shaw/sub2api","latest":"9.9.9","timestamp":9999999999}`}
+	client := &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.30-ciciy.2"}}
+	svc := NewUpdateService(cache, client, "0.2.32-ciciy.1", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, "Ciciy-l/sub2api", client.latestRepo)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, "0.2.30-ciciy.2", info.LatestVersion)
+}
+
+func TestForkRollbackSortsRevisionsAndExcludesPrereleases(t *testing.T) {
+	svc := newRollbackTestService("0.2.32-ciciy.2", []*GitHubRelease{
+		{TagName: "v0.2.30-ciciy.2"},
+		{TagName: "v0.2.32-ciciy.1"},
+		{TagName: "v0.2.32-ciciy.3", Prerelease: true},
+	})
+	versions, err := svc.ListRollbackVersions(context.Background())
+	require.NoError(t, err)
+	require.Len(t, versions, 2)
+	require.Equal(t, "0.2.32-ciciy.1", versions[0].Version)
+	require.Equal(t, "0.2.30-ciciy.2", versions[1].Version)
 }
 
 func (s *updateServiceGitHubClientStub) DownloadFile(context.Context, string, string, int64) error {

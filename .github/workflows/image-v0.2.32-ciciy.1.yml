@@ -1,0 +1,114 @@
+name: Isolated image 0.2.32-ciciy.1
+
+"on":
+  push:
+    branches:
+      - 'ci/image-v0.2.32-ciciy.1'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ciciy-image-0.2.32-ciciy.1
+  cancel-in-progress: false
+
+env:
+  IMAGE_REF: ghcr.io/ciciy-l/sub2api:0.2.32-ciciy.1
+  SOURCE_SHA: de304d78e7cdd722853763393b65f3e2c1a13b14
+  UPSTREAM_SHA: 998890b2d8841464191cea06a297b27d39adb2f6
+  VERSION: 0.2.32-ciciy.1
+
+jobs:
+  build-image:
+    if: github.repository == 'Ciciy-l/sub2api' && github.ref == 'refs/heads/ci/image-v0.2.32-ciciy.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the verified application commit
+        uses: actions/checkout@v6
+        with:
+          ref: de304d78e7cdd722853763393b65f3e2c1a13b14
+          fetch-depth: 2
+      - name: Verify the official parent and fork version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^)" = "$UPSTREAM_SHA"
+          test "$(cat backend/cmd/server/VERSION)" = "$VERSION"
+          test -z "$(git status --porcelain)"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Sign in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to overwrite an existing image tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          result="$(docker buildx imagetools inspect "$IMAGE_REF" 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Target tag already exists; refusing to overwrite it."
+            echo "$result"
+            exit 1
+          fi
+          if ! printf '%s\n' "$result" | grep -Eq '^ERROR: .+: not found$'; then
+            echo "Could not establish that the target tag is absent; refusing to publish."
+            echo "$result"
+            exit 1
+          fi
+          echo "Target version tag does not exist."
+      - name: Build and push only the explicit version tag
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/ciciy-l/sub2api:0.2.32-ciciy.1
+          build-args: |
+            VERSION=0.2.32-ciciy.1
+            COMMIT=de304d78e7cdd722853763393b65f3e2c1a13b14
+            DATE=2026-12-22T08:42:43Z
+            GOPROXY=https://proxy.golang.org,direct
+            GOSUMDB=sum.golang.org
+          labels: |
+            org.opencontainers.image.source=https://github.com/Ciciy-l/sub2api
+            org.opencontainers.image.revision=de304d78e7cdd722853763393b65f3e2c1a13b14
+            org.opencontainers.image.version=0.2.32-ciciy.1
+            io.ciciy.upstream.revision=998890b2d8841464191cea06a297b27d39adb2f6
+      - name: Verify the remote digest, platforms, and executable versions
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$IMAGE_DIGEST"
+          tag_digest="$(docker buildx imagetools inspect "$IMAGE_REF" --format '{{.Manifest.Digest}}')"
+          test "$tag_digest" = "$IMAGE_DIGEST"
+          image="${IMAGE_REF%@*}@$IMAGE_DIGEST"
+          docker buildx imagetools inspect "$image" --raw > "$RUNNER_TEMP/remote-index.json"
+          jq -e '([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique | sort) == ["amd64","arm64"]' "$RUNNER_TEMP/remote-index.json"
+          for platform in linux/amd64 linux/arm64; do
+            docker pull --platform "$platform" "$image"
+            result="$(docker run --rm --network none --platform "$platform" "$image" -version 2>&1)"
+            echo "$platform: $result"
+            [[ "$result" == *"$VERSION"* && "$result" == *"$SOURCE_SHA"* ]]
+          done
+          echo "Verified remote digest: $IMAGE_DIGEST"
+          {
+            echo "### Verified isolated image"
+            echo "- Image: $IMAGE_REF"
+            echo "- Digest: $IMAGE_DIGEST"
+            echo "- Source: $SOURCE_SHA"
+            echo "- Platforms: linux/amd64, linux/arm64"
+          } >> "$GITHUB_STEP_SUMMARY"

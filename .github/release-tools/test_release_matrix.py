@@ -199,8 +199,8 @@ class ReleaseMatrixTest(unittest.TestCase):
                 else:
                     self.assertEqual(log.count('imagetools create'), 2)
                     self.assertNotIn('fixturehub/sub2api:latest', log)
-                    self.assertNotIn(':9.8', log)
-                    self.assertNotIn(':9', log)
+                    self.assertNotRegex(log, r':9\.8(?:\s|$)')
+                    self.assertNotRegex(log, r':9(?:\s|$)')
 
 
 

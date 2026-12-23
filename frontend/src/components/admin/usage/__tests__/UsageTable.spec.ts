@@ -146,16 +146,16 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
-  it('only renders user cache details when supplied, beside cache read and in the token tooltip', async () => {
+  it('renders cache details by default for admin and user tables', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 4, output_tokens: 746, cache_read_tokens: 54827, cache_creation_tokens: 4069 }
     const options = {
       props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     }
     const adminTable = mount(UsageTable, options)
-    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(true)
     await adminTable.find('.group.relative').trigger('mouseenter')
-    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(false)
+    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(true)
     adminTable.unmount()
 
     const userTable = mount(UsageTable, {

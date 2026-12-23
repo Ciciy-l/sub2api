@@ -30,11 +30,11 @@ func EvaluatePluginCompatibility(manifest PluginManifest, host PluginHostInfo) P
 		return result
 	}
 	compatibilityVersion := host.Version
-	if forkRevision(host.Version) > 0 {
+	if base, era, _ := forkRevision(host.Version); era > 0 {
 		// The fork suffix denotes our revision of the same upstream API.
 		// Only the range check uses the base version; the explicit tested list
 		// below still reports the fork as untested unless the author tested it.
-		compatibilityVersion, _, _ = strings.Cut(host.Version, "-ciciy.")
+		compatibilityVersion = base
 	}
 	if !matchesSemverRange(compatibilityVersion, manifest.Requires.Sub2API) {
 		result.Status = "incompatible"

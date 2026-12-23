@@ -72,6 +72,9 @@ const messages: Record<string, string> = {
   'usage.exportSuccess': 'Export success',
   'usage.exportFailed': 'Export failed',
   'usage.exportRateLimited': 'Rate limited',
+  'usage.cacheRatioBadge': 'Cache',
+  'usage.cacheReadRatio': 'Cache hit rate',
+  'usage.cacheReadRatioHint': 'Cache reads divided by all input',
   'common.refresh': 'Refresh',
   'common.reset': 'Reset',
 }
@@ -160,7 +163,10 @@ function mountUsageView() {
         DateRangePicker: true,
         Icon: true,
         UsageStatsCards: { name: 'UsageStatsCards', props: ['stats'], template: '<div />' },
-        UsageTable: { ...chartStub, props: ['columns'] },
+        UsageTable: {
+          props: ['columns', 'data'],
+          template: '<div><template v-for="row in data"><slot name="cache-read-badge" :row="row" /><slot name="cache-read-tooltip" :row="row" /></template></div>',
+        },
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading'], template: '<div />' },
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
@@ -215,6 +221,14 @@ describe('user UsageView', () => {
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     list.mockResolvedValue({ items: [{ id: 1, name: 'demo-key' }], total: 1, page: 1, page_size: 100, pages: 1 })
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
+  })
+
+  it('uses the same cache read share in the user badge and tooltip', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="cache-read-ratio-badge"]').text()).toBe('Cache 98.56%')
+    expect(wrapper.get('[data-testid="cache-read-ratio-detail"]').text()).toBe('Cache hit rate98.56%')
+    wrapper.unmount()
   })
 
   it('invalidates the summary when the key changes and recovers on refresh', async () => {

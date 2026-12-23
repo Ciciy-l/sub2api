@@ -193,7 +193,14 @@
           default-sort-order="desc"
           @sort="handleSort"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
-        />
+        >
+          <template #cache-read-badge="{ row }">
+            <CacheReadRatio :row="row" />
+          </template>
+          <template #cache-read-tooltip="{ row }">
+            <CacheReadRatio :row="row" variant="detail" />
+          </template>
+        </UsageTable>
 
         <Pagination
           v-if="pagination.total > 0"
@@ -241,6 +248,7 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
+import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'

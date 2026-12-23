@@ -14,11 +14,12 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => appStoreMocks }))
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
 import UsageTable from '../UsageTable.vue'
+import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 
 let locale: 'en' | 'zh' = 'en'
 const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
@@ -145,6 +146,69 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it('only renders user cache details when supplied, beside cache read and in the token tooltip', async () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 4, output_tokens: 746, cache_read_tokens: 54827, cache_creation_tokens: 4069 }
+    const options = {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    }
+    const adminTable = mount(UsageTable, options)
+    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    await adminTable.find('.group.relative').trigger('mouseenter')
+    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(false)
+    adminTable.unmount()
+
+    const userTable = mount(UsageTable, {
+      ...options,
+      slots: {
+        'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }),
+        'cache-read-tooltip': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow, variant: 'detail' }),
+      },
+    })
+    const badge = userTable.get('[data-testid="cache-read-ratio-badge"]')
+    expect(badge.text()).toContain('93.08%')
+    expect(badge.element.previousElementSibling?.textContent).toBe('54.8K')
+    const readLine = badge.element.parentElement!
+    expect(readLine.parentElement?.className).toContain('flex-col')
+    expect(readLine.parentElement?.className).toContain('items-start')
+    expect(readLine.nextElementSibling?.textContent).toContain('4.1K')
+    await userTable.find('.group.relative').trigger('mouseenter')
+    expect(userTable.get('[data-testid="cache-read-ratio-detail"]').text()).toContain('93.08%')
+    userTable.unmount()
+  })
+
+  it('keeps only the creation line when there are no cache reads', () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 100, cache_creation_1h_tokens: 100 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      slots: { 'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }) },
+    })
+    expect(wrapper.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    const cacheLines = wrapper.get('.flex.flex-col.items-start')
+    expect(cacheLines.element.children).toHaveLength(1)
+    expect(cacheLines.text()).toContain('100')
+    expect(cacheLines.text()).toContain('1h')
+    wrapper.unmount()
+  })
+
+  it('keeps the original read amount but hides the badge when the ratio is unavailable', async () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: null, cache_read_tokens: 500, cache_creation_tokens: 0 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      slots: {
+        'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }),
+        'cache-read-tooltip': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow, variant: 'detail' }),
+      },
+    })
+    expect(wrapper.text()).toContain('500')
+    expect(wrapper.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    await wrapper.find('.group.relative').trigger('mouseenter')
+    expect(wrapper.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {

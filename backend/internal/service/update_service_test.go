@@ -82,6 +82,76 @@ func TestForkVersionComparison(t *testing.T) {
 	require.Greater(t, compareVersions("0.2.32-ciciy.1", "0.2.30-ciciy.2"), 0)
 }
 
+func TestLeyiaForkVersionComparison(t *testing.T) {
+	cases := []struct {
+		name    string
+		current string
+		latest  string
+		want    int
+	}{
+		{"new suffix replaces old on same base", "0.2.32-ciciy.1", "0.2.32-leyia.1", -1},
+		{"new era follows all old revisions", "0.2.32-ciciy.99", "0.2.32-leyia.1", -1},
+		{"old suffix is not newer", "0.2.32-leyia.1", "0.2.32-ciciy.99", 1},
+		{"new revisions compare numerically", "0.2.32-leyia.2", "0.2.32-leyia.10", -1},
+		{"new revision equality with v prefix", "0.2.32-leyia.1", "v0.2.32-leyia.1", 0},
+		{"upstream base dominates fork era", "0.2.33-ciciy.1", "0.2.32-leyia.99", 1},
+		{"new official base remains newer", "0.2.32-leyia.99", "0.2.33-leyia.1", -1},
+		{"unknown suffix keeps upstream comparison", "0.2.32-rc1", "0.2.32", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, compareVersions(tc.current, tc.latest))
+		})
+	}
+}
+
+func TestForkRevisionRecognizesOnlyValidSuffixes(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		base     string
+		era      int
+		revision int
+	}{
+		{"0.2.32-ciciy.2", "0.2.32", 1, 2},
+		{"v0.2.32-leyia.10", "v0.2.32", 2, 10},
+		{"0.2.32-leyia.0", "", 0, 0},
+		{"0.2.32-leyia.", "", 0, 0},
+		{"0.2.32-leyia.1.extra", "", 0, 0},
+		{"0.2.32-leyia.-1", "", 0, 0},
+		{"not-semver-leyia.1", "", 0, 0},
+		{"0.2.32-other.1", "", 0, 0},
+		{"0.2.32-leyia.99999999999999999999999999", "", 0, 0},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			base, era, revision := forkRevision(tc.version)
+			require.Equal(t, tc.base, base)
+			require.Equal(t, tc.era, era)
+			require.Equal(t, tc.revision, revision)
+		})
+	}
+}
+
+func TestLeyiaUpdateDetectionAndLegacyRollback(t *testing.T) {
+	client := &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.32-leyia.1"}}
+	svc := NewUpdateService(&updateServiceCacheStub{}, client, "0.2.32-ciciy.1", "release")
+	info, err := svc.CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, "0.2.32-leyia.1", info.LatestVersion)
+	require.Equal(t, "Ciciy-l/sub2api", client.latestRepo)
+
+	rollback := newRollbackTestService("0.2.32-leyia.2", []*GitHubRelease{
+		{TagName: "v0.2.32-ciciy.1"},
+		{TagName: "v0.2.32-leyia.1"},
+		{TagName: "v0.2.32-leyia.3", Prerelease: true},
+	})
+	versions, err := rollback.ListRollbackVersions(context.Background())
+	require.NoError(t, err)
+	require.Len(t, versions, 2)
+	require.Equal(t, "0.2.32-leyia.1", versions[0].Version)
+	require.Equal(t, "0.2.32-ciciy.1", versions[1].Version)
+}
+
 func TestForkUpdateIgnoresOtherRepositoryCache(t *testing.T) {
 	cache := &updateServiceCacheStub{data: `{"repository":"Wei-Shaw/sub2api","latest":"9.9.9","timestamp":9999999999}`}
 	client := &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.30-ciciy.2"}}

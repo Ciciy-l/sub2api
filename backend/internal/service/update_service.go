@@ -757,10 +757,17 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
-	// Fork builds sharing the same upstream version carry a numeric revision.
-	// Preserve upstream behaviour for versions without this suffix.
-	currentRevision := forkRevision(current)
-	latestRevision := forkRevision(latest)
+	// The Leyia suffix starts a new naming era after every legacy Ciciy
+	// revision on the same upstream version. Upstream versions still take
+	// precedence, and unrecognised suffixes retain the old upstream behaviour.
+	_, currentEra, currentRevision := forkRevision(current)
+	_, latestEra, latestRevision := forkRevision(latest)
+	if currentEra < latestEra {
+		return -1
+	}
+	if currentEra > latestEra {
+		return 1
+	}
 	if currentRevision < latestRevision {
 		return -1
 	}
@@ -770,22 +777,37 @@ func compareVersions(current, latest string) int {
 	return 0
 }
 
-// forkRevision recognises the exact suffix used by our releases.
-func forkRevision(version string) int {
-	_, suffix, found := strings.Cut(version, "-ciciy.")
-	if !found || suffix == "" {
-		return 0
+// forkRevision returns the upstream version and revision for supported fork
+// suffixes. Ciciy remains recognised for installed and rollback releases;
+// Leyia is the successor name. An unknown or malformed suffix returns era 0.
+func forkRevision(version string) (base string, era, revision int) {
+	base, suffix, found := strings.Cut(version, "-")
+	if !found || normalizeSemver(base) == "" {
+		return "", 0, 0
+	}
+	switch {
+	case strings.HasPrefix(suffix, "ciciy."):
+		era = 1
+		suffix = strings.TrimPrefix(suffix, "ciciy.")
+	case strings.HasPrefix(suffix, "leyia."):
+		era = 2
+		suffix = strings.TrimPrefix(suffix, "leyia.")
+	default:
+		return "", 0, 0
+	}
+	if suffix == "" {
+		return "", 0, 0
 	}
 	for _, char := range suffix {
 		if char < '0' || char > '9' {
-			return 0
+			return "", 0, 0
 		}
 	}
 	revision, err := strconv.Atoi(suffix)
 	if err != nil || revision < 1 {
-		return 0
+		return "", 0, 0
 	}
-	return revision
+	return base, era, revision
 }
 
 func parseVersion(v string) [3]int {

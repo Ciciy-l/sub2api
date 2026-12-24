@@ -31,14 +31,14 @@
         <div v-segment class="type-switch">
           <button v-for="kind in kinds" :key="kind" :aria-pressed="type===kind" @click="type=kind">{{ kindLabels[kind] }}</button>
         </div>
-        <nav class="vendor-filters">
-        <button v-for="brand in ['all', ...platforms]" :key="brand" :aria-pressed="selectedPlatform===brand" @click="selectedPlatform=brand">
-          <PlatformIcon v-if="brand!=='all'" :platform="brand as GroupPlatform" size="xs" />{{ brand==='all' ? (zh?'全部':'All') : platformLabel(brand) }} <small>{{ counts[brand]||0 }}</small>
-        </button>
-        </nav>
         <select v-model="selectedGroupId" aria-label="Channel filter"><option value="all">{{ zh?'全部渠道':'All channels' }}</option><option v-for="g in groupOptions" :key="g.id" :value="g.id">{{ g.name }}</option></select>
         <select v-model="selectedRate" aria-label="Rate"><option value="all">{{ zh?'全部倍率':'All rates' }}</option><option v-for="r in rates" :key="r" :value="r">×{{ r }}</option></select>
       </div>
+      <nav class="vendor-filters catalog-vendors" :aria-label="zh ? '厂商' : 'Vendors'">
+        <button v-for="brand in ['all', ...platforms]" :key="brand" :aria-pressed="selectedPlatform===brand" @click="selectedPlatform=brand">
+          <PlatformIcon v-if="brand!=='all'" :platform="brand as GroupPlatform" size="xs" />{{ brand==='all' ? (zh?'全部':'All') : platformLabel(brand) }} <small>{{ counts[brand]||0 }}</small>
+        </button>
+      </nav>
       <section v-for="section in sections" :key="section.brand" class="vendor-section">
         <h2><PlatformIcon :platform="section.brand as GroupPlatform" size="sm" />{{ platformLabel(section.brand) }} <small>{{ section.models.length }}</small></h2>
         <div class="tile-grid">

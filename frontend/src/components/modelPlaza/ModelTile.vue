@@ -13,8 +13,14 @@
     <small v-if="baseOnly">{{zh?'渠道基础单价，未提供媒体独立倍率':'Base price only · media multiplier unavailable'}}</small>
     <div class="price-grid" aria-live="polite">
       <template v-if="mode==='token'">
-        <div v-for="cell in prices" :key="cell.key">
-          <span>{{ labels[cell.key] }}</span><b>{{ cell.paid }}</b>
+        <div v-for="cell in prices" :key="cell.key===write ? 'write' : cell.key">
+          <span v-if="cell.key===write" class="write-label">{{ zh?'缓存写':'Write' }}
+            <select v-if="durations.length>1" v-model="write" :aria-label="zh?'缓存写时长':'Cache write duration'">
+              <option v-for="d in durations" :key="d" :value="d">{{ durationLabel[d] }}</option>
+            </select>
+            <template v-else-if="durations.length">{{ durationLabel[write] }}</template>
+          </span>
+          <span v-else>{{ labels[cell.key as keyof typeof labels] }}</span><b>{{ cell.paid }}</b>
           <small v-if="cell.reference" class="reference-price">
             <template v-if="cell.lower">{{ zh ? '原价' : 'List' }} <s>{{ cell.reference }}</s></template>
             <template v-else>{{ zh ? '官方' : 'Official' }} {{ cell.reference }}</template>
@@ -23,10 +29,7 @@
       </template>
       <div v-else class="col-span-4"><span>{{ label(mode) }}</span><b>{{ price(pricing?.per_request_price) }}</b></div>
     </div>
-    <div class="price-extra">
-      <select v-if="durations.length>1" v-model="write" aria-label="Cache write duration">
-        <option v-for="d in durations" :key="d" :value="d">{{ d==='cache_write_price'?'5m':d==='cache_write_1h_price'?'1h':'12h' }}</option>
-      </select>
+    <div v-if="periods.length" class="price-extra">
       <select v-if="periods.length" v-model="period" aria-label="Pricing period">
         <option :value="-1">{{ zh?'标准时段':'Standard' }}</option>
         <option v-for="(p,i) in periods" :key="i" :value="i">{{ p.start_time }}–{{ p.end_time }} ×{{ p.multiplier }}</option>
@@ -87,7 +90,8 @@ const write=ref<typeof writes[number]>(writes[0])
 const durations=computed(()=>writes.filter(k=>pricing.value?.[k]!=null))
 watch(durations,ds=>{if(!ds.includes(write.value))write.value=ds[0]??writes[0]},{immediate:true})
 const fields=computed(()=>['input_price','output_price',write.value,'cache_read_price'] as const)
-const labels=computed(()=>({input_price:zh.value?'输入':'Input',output_price:zh.value?'输出':'Output',cache_read_price:zh.value?'缓存读':'Read',cache_write_price:zh.value?'缓存写':'Write',cache_write_1h_price:'1h',cache_write_12h_price:'12h'}))
+const labels=computed(()=>({input_price:zh.value?'输入':'Input',output_price:zh.value?'输出':'Output',cache_read_price:zh.value?'缓存读':'Read',}))
+const durationLabel = {cache_write_price:'5m',cache_write_1h_price:'1h',cache_write_12h_price:'12h'}
 // A reference tier must cover the entire selected channel interval. Never
 // extrapolate across a breakpoint or substitute another cache duration.
 const prices = computed(() => fields.value.map(key => {
@@ -118,7 +122,11 @@ const prices = computed(() => fields.value.map(key => {
   overflow-wrap: anywhere;
 }
 .reference-price s { text-decoration-thickness: 1px; }
-@media (max-width: 360px) {
+.model-tile { container-type:inline-size }
+.write-label { display:inline-flex; align-items:baseline; gap:3px; white-space:nowrap }
+.write-label select { font:inherit; color:inherit; background:transparent; border:0; padding:0; cursor:pointer; border-radius:3px }
+.write-label select:focus-visible { outline:2px solid var(--leyia-accent) }
+@container (max-width:410px) {
   .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 </style>

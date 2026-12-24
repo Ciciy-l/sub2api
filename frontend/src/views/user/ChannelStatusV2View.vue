@@ -232,7 +232,7 @@
         />
       </section>
 
-      <StatusRows v-if="matrix" :matrix="matrixRows" :step="matrix.coverage.bucket_seconds" :period="filter.range" :mode="healthMode" />
+      <StatusRows v-if="matrix" :matrix="matrixRows" :coverage="matrix.coverage" :starts="trendView==='pulse' ? pulseWindow : undefined" :period="filter.range" :mode="healthMode" />
       <div class="analysis-panes">
       <div class="relative min-w-0 min-h-[320px]">
         <MonitorTrendChart
@@ -244,6 +244,7 @@
         <RelayPulseMatrix
           v-else-if="matrix"
           :rows="matrixRows"
+          @window-change="pulseWindow = $event"
           :coverage="matrix.coverage"
           :health-mode="healthMode"
           :show-throughput="showThroughput"
@@ -544,6 +545,7 @@ const filter = ref<MonitorFilter>({
 const activeTab = ref<Tab>(parseTab(route.query.tab, showUserRanking.value))
 const matrixGroupBy = ref<MonitorMatrixGroupBy>(parseMatrixGroupBy(route.query.group_by))
 const healthMode = ref<HealthMode>(parseHealthMode(route.query.health_mode))
+const pulseWindow = ref<string[]>()
 const trendView = ref<TrendView>(parseTrendView(route.query.trend_view))
 const dimensions = ref<MonitorDimensions>({ platforms: [], groups: [], models: [] })
 const snapshot = ref<MonitorSnapshot | null>(null)

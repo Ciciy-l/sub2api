@@ -24,7 +24,7 @@ it('keeps zero values, crosses out only higher reference prices and copies witho
   expect(w.find('dialog').exists()).toBe(false)
   await w.get('.tile-heading button').trigger('click')
   expect(copy).toHaveBeenCalledWith('Test')
-  await w.get('select[aria-label="Cache write duration"]').setValue('cache_write_1h_price')
+  await w.get('select[aria-label="缓存写时长"]').setValue('cache_write_1h_price')
   expect(w.findAll('.price-grid s').map(s => s.text())).toEqual(['$2.00'])
 })
 it('requires a covering tier, keeping independent flat cache rates', () => {
@@ -40,4 +40,12 @@ it.each(['image','video'] as const)('does not apply a personal rate to independe
  const w=mount(ModelTile,{props:{offers:[{group,model}]},global:{stubs:{PlatformIcon:true}}})
  expect(w.get('.price-grid b').text()).toBe('$3.00')
  expect(w.find('.rates s').exists()).toBe(false)
+})
+it('keeps the duration control next to the stable cache write label', async () => {
+  const w = tile()
+  const select = w.get('.price-grid .write-label select')
+  await select.setValue('cache_write_1h_price')
+  expect(w.get('.write-label').text()).toContain('缓存写')
+  expect(w.findAll('.price-grid b')[2].text()).toBe('$4.00')
+  expect(w.find('.price-extra select').exists()).toBe(false)
 })

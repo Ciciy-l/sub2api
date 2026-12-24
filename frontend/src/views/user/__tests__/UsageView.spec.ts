@@ -223,11 +223,13 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
-  it('uses the same cache read share in the user badge and tooltip', async () => {
+  it('delegates cache rendering to the shared UsageTable by default', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
-    expect(wrapper.get('[data-testid="cache-read-ratio-badge"]').text()).toBe('Cache 98.56%')
-    expect(wrapper.get('[data-testid="cache-read-ratio-detail"]').text()).toBe('Cache hit rate98.56%')
+    const table = wrapper.findComponent(UsageTable)
+    expect(table.exists()).toBe(true)
+    expect(table.vm.$slots['cache-read-badge']).toBeUndefined()
+    expect(table.vm.$slots['cache-read-tooltip']).toBeUndefined()
     wrapper.unmount()
   })
 

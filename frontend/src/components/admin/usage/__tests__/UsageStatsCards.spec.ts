@@ -84,3 +84,13 @@ describe('UsageStatsCards', () => {
     expect(tooltip.isVisible()).toBe(false)
   })
 })
+
+it('separates zero, missing and hidden account costs from the actual charge', async () => {
+  const wrapper = mount(UsageStatsCards, { props: { stats: { ...stats, total_account_cost: 0 } }, global: { stubs: {Icon:true,Teleport:true} } })
+  const selector = '[data-testid="admin-account-cost"]'
+  expect(wrapper.get(selector).text()).toContain('$0.0000')
+  await wrapper.setProps({stats: {...stats, total_account_cost: null}})
+  expect(wrapper.get(selector).text()).toContain('—')
+  await wrapper.setProps({stats,showAccountCost:false})
+  expect(wrapper.find(selector).exists()).toBe(false)
+})

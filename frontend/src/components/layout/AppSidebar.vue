@@ -1,9 +1,9 @@
 <template>
   <aside
-    class="sidebar"
+    class="sidebar" :inert="!mobileOpen && !nav.pinned" @keydown.esc="closeMobile"
     :class="[
       sidebarCollapsed ? 'w-[72px]' : 'w-64',
-      { '-translate-x-full lg:translate-x-0': !mobileOpen }
+      { '-translate-x-full': !mobileOpen && !nav.pinned }
     ]"
   >
     <!-- Logo/Brand -->
@@ -27,6 +27,12 @@
         <!-- Version Badge -->
         <VersionBadge :version="siteVersion" />
       </div>
+      <button v-if="nav.desktop" type="button" class="sidebar-pin" :aria-pressed="nav.pinned"
+        :aria-label="pinLabel" :title="pinLabel" @click="nav.togglePin">
+        <svg width="17" height="17" viewBox="0 0 24 24" :fill="nav.pinned ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 3h10l-1 3v5l3 4H5l3-4V6Z M12 15v7" />
+        </svg>
+      </button>
     </div>
 
     <!-- Navigation -->
@@ -63,9 +69,8 @@
               </button>
               <!-- Children -->
               <div v-if="!sidebarCollapsed && isGroupExpanded(item)" class="mb-1 ml-4 border-l border-gray-200 pl-2 dark:border-dark-600">
-                <router-link
-                  v-for="child in item.children"
-                  :key="child.path"
+                <div v-for="child in item.children" :key="child.path" class="nav-item-row">
+                  <router-link
                   :to="child.path"
                   class="sidebar-link mb-0.5 py-1.5 text-sm"
                   :class="{ 'sidebar-link-active': route.path === child.path }"
@@ -74,11 +79,13 @@
                   <component :is="child.icon" class="h-4 w-4 flex-shrink-0" />
                   <span>{{ child.label }}</span>
                 </router-link>
+                  <ShortcutButton v-if="!sidebarCollapsed" :item="child" />
+                </div>
               </div>
             </template>
             <!-- Normal item (no children) -->
-            <router-link
-              v-else
+            <div v-else class="nav-item-row">
+              <router-link
               :to="item.path"
               class="sidebar-link mb-1"
               :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
@@ -98,6 +105,8 @@
               <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
               <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
             </router-link>
+              <ShortcutButton v-if="!sidebarCollapsed" :item="item" />
+            </div>
           </template>
         </div>
 
@@ -109,9 +118,8 @@
             </span>
           </div>
 
-          <router-link
-            v-for="item in personalNavItems"
-            :key="item.path"
+          <div v-for="item in personalNavItems" :key="item.path" class="nav-item-row">
+            <router-link
             :to="item.path"
             class="sidebar-link mb-1"
             :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
@@ -123,15 +131,16 @@
             <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
             <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
           </router-link>
+            <ShortcutButton v-if="!sidebarCollapsed" :item="item" />
+          </div>
         </div>
       </template>
 
       <!-- Regular User View -->
       <template v-else-if="!appStore.backendModeEnabled">
         <div class="sidebar-section">
-          <router-link
-            v-for="item in userNavItems"
-            :key="item.path"
+          <div v-for="item in userNavItems" :key="item.path" class="nav-item-row">
+            <router-link
             :to="item.path"
             class="sidebar-link mb-1"
             :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
@@ -143,6 +152,8 @@
             <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
             <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
           </router-link>
+            <ShortcutButton v-if="!sidebarCollapsed" :item="item" />
+          </div>
         </div>
       </template>
     </nav>
@@ -165,6 +176,7 @@
 
       <!-- Collapse Button -->
       <button
+        v-if="nav.desktop"
         @click="toggleSidebar"
         class="sidebar-link w-full"
         :class="{ 'sidebar-link-collapsed': sidebarCollapsed }"
@@ -180,15 +192,17 @@
   <!-- Mobile Overlay -->
   <transition name="fade">
     <div
-      v-if="mobileOpen"
-      class="fixed inset-0 z-30 bg-black/50 lg:hidden"
+      v-if="mobileOpen && !nav.pinned"
+      class="fixed inset-0 z-30 bg-black/40"
       @click="closeMobile"
     ></div>
   </transition>
 </template>
 
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useNavigation, navigationKey } from './navigation'
+import ShortcutButton from './ShortcutButton.vue'
+import { computed, provide, watchEffect, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -238,6 +252,8 @@ function applyFeatureFlags(items: NavItem[]): NavItem[] {
 
 const { t } = useI18n()
 
+const nav = useNavigation()
+provide(navigationKey, nav)
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
@@ -246,7 +262,7 @@ const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
 
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
+const sidebarCollapsed = computed(() => nav.desktop && appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 const sidebarNavRef = ref<HTMLElement | null>(null)
@@ -720,6 +736,8 @@ const flagBatchImageAccess = () => canUseBatchImage.value
 // 简易模式不显示管理员的个人区，两种布局仍使用相同的渠道入口和开关。
 function channelNavItems(): NavItem[] {
   return [
+    { path: '/connect', label: t('nav.connect'), icon: ChannelIcon },
+    { path: '/model-plaza?embedded=1', label: t('nav.modelPlaza'), icon: ChannelIcon, featureFlag: makeSidebarFlag(FeatureFlags.modelPlaza) },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, featureFlag: flagAvailableChannels },
     { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor },
   ]
@@ -877,6 +895,14 @@ const adminNavItems = computed((): NavItem[] => {
   return visible
 })
 
+const pinLabel = computed(() => t(nav.pinned ? 'nav.autoHideSidebar' : 'nav.pinSidebar'))
+watchEffect(() => {
+  const items = isAdmin.value
+    ? [...adminNavItems.value, ...(authStore.isSimpleMode ? [] : personalNavItems.value)]
+    : appStore.backendModeEnabled ? [] : userNavItems.value
+  nav.visible = items.flatMap(item => item.children ?? [item]).map(({ path, label }) => ({ path, label }))
+})
+
 function toggleSidebar() {
   appStore.toggleSidebar()
 }
@@ -912,6 +938,7 @@ function handleMenuItemClick(itemPath: string) {
 }
 
 function isActive(path: string): boolean {
+  if (path.includes('?')) return route.path === path.split('?')[0]
   return route.path === path || route.path.startsWith(path + '/')
 }
 
@@ -938,7 +965,7 @@ function toggleGroup(item: NavItem) {
  *   (router-link semantics) and ensure the group is expanded.
  */
 function handleGroupClick(item: NavItem) {
-  if (sidebarCollapsed.value) return
+  if (sidebarCollapsed.value) appStore.setSidebarCollapsed(false)
   if (item.expandOnly) {
     toggleGroup(item)
     return

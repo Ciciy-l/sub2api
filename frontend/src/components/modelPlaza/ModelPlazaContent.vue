@@ -6,13 +6,6 @@
       <p class="mt-1.5 text-sm text-gray-500 dark:text-dark-400">{{ t('modelPlaza.description') }}</p>
     </div>
 
-    <!-- 全局价格说明(管理员配置,Markdown) -->
-    <div
-      v-if="descriptionHtml"
-      class="plaza-description rounded-2xl border border-gray-100 bg-white px-5 py-4 text-sm shadow-card dark:border-dark-700/50 dark:bg-dark-800/50"
-      v-html="descriptionHtml"
-    ></div>
-
     <!-- 未登录提示 -->
     <p
       v-if="!isAuthenticated"
@@ -33,43 +26,43 @@
       {{ t('modelPlaza.loadFailed') }}
     </div>
     <template v-else>
-      <!-- 筛选区:平台 → 分组 → 倍率 -->
-      <PlazaFilterBar
-        :platforms="platforms"
-        :groups="groupOptions"
-        :rates="rates"
-        :platform="selectedPlatform"
-        :group-id="selectedGroupId"
-        :rate="selectedRate"
-        :search="searchQuery"
-        @update:platform="selectedPlatform = $event"
-        @update:group-id="selectedGroupId = $event"
-        @update:rate="selectedRate = $event"
-        @update:search="searchQuery = $event"
-      />
-
-      <!-- 分组分节的模型清单(默认按生效倍率升序) -->
-      <div v-if="filteredGroups.length > 0" class="space-y-5">
-        <PlazaGroupSection v-for="g in filteredGroups" :key="g.id" :group="g" />
+      <div class="catalog-controls">
+        <input v-model="searchQuery" class="input" type="search" :placeholder="zh?'搜索模型名称':'Search models'" />
+        <div v-segment class="type-switch">
+          <button v-for="kind in kinds" :key="kind" :aria-pressed="type===kind" @click="type=kind">{{ kindLabels[kind] }}</button>
+        </div>
+        <nav class="vendor-filters">
+        <button v-for="brand in ['all', ...platforms]" :key="brand" :aria-pressed="selectedPlatform===brand" @click="selectedPlatform=brand">
+          <PlatformIcon v-if="brand!=='all'" :platform="brand as GroupPlatform" size="xs" />{{ brand==='all' ? (zh?'全部':'All') : platformLabel(brand) }} <small>{{ counts[brand]||0 }}</small>
+        </button>
+        </nav>
+        <select v-model="selectedGroupId" aria-label="Channel filter"><option value="all">{{ zh?'全部渠道':'All channels' }}</option><option v-for="g in groupOptions" :key="g.id" :value="g.id">{{ g.name }}</option></select>
+        <select v-model="selectedRate" aria-label="Rate"><option value="all">{{ zh?'全部倍率':'All rates' }}</option><option v-for="r in rates" :key="r" :value="r">×{{ r }}</option></select>
       </div>
-      <div
-        v-else
-        class="rounded-2xl border border-dashed border-gray-300 px-5 py-12 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"
-      >
-        {{ searchActive ? t('modelPlaza.noSearchResult') : t('modelPlaza.empty') }}
-      </div>
+      <section v-for="section in sections" :key="section.brand" class="vendor-section">
+        <h2><PlatformIcon :platform="section.brand as GroupPlatform" size="sm" />{{ platformLabel(section.brand) }} <small>{{ section.models.length }}</small></h2>
+        <div class="tile-grid">
+          <ModelTile v-for="entry in section.models" :key="entry.key+':'+entry.offers.map(o=>o.group.id).join(',')" :offers="entry.offers" />
+        </div>
+      </section>
+      <p v-if="!sections.length" class="card p-10 text-center">{{ t('modelPlaza.noSearchResult') }} <button class="btn btn-secondary" @click="reset">{{ t('common.reset') }}</button></p>
     </template>
+    <footer v-if="descriptionHtml" class="plaza-description text-xs text-gray-500" v-html="descriptionHtml"></footer>
   </div>
 </template>
 
 <script setup lang="ts">
+import { vSegment } from '@/components/common/segment'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import Icon from '@/components/icons/Icon.vue'
-import PlazaFilterBar from './PlazaFilterBar.vue'
-import PlazaGroupSection from './PlazaGroupSection.vue'
+import ModelTile from './ModelTile.vue'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import type {GroupPlatform} from '@/types'
+import {platformLabel} from '@/utils/platformColors'
+import type {PlazaModel} from '@/api/modelPlaza'
 import type { ModelPlazaGroup, ModelPlazaResponse } from '@/api/modelPlaza'
 import { useAuthStore } from '@/stores/auth'
 
@@ -81,7 +74,8 @@ const props = defineProps<{
   embedded?: boolean
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const zh=computed(()=>locale.value==='zh')
 const authStore = useAuthStore()
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 
@@ -90,7 +84,7 @@ const selectedGroupId = ref<number | 'all'>('all')
 const selectedRate = ref<number | 'all'>('all')
 const searchQuery = ref('')
 
-const searchActive = computed(() => searchQuery.value.trim() !== '')
+
 
 const descriptionHtml = computed(() => {
   const md = props.response?.description?.trim()
@@ -104,7 +98,7 @@ function effectiveRate(g: ModelPlazaGroup): number {
 }
 
 const platforms = computed(() =>
-  [...new Set((props.response?.groups ?? []).map((g) => g.platform).filter(Boolean))].sort()
+  [...new Set((props.response?.groups ?? []).flatMap(g => g.models.map(m=>m.platform||g.platform)).filter(Boolean))].sort()
 )
 
 const groupOptions = computed(() =>
@@ -130,9 +124,6 @@ watch(rates, (list) => {
 
 const filteredGroups = computed(() => {
   let groups = props.response?.groups ?? []
-  if (selectedPlatform.value !== 'all') {
-    groups = groups.filter((g) => g.platform === selectedPlatform.value)
-  }
   if (selectedGroupId.value !== 'all') {
     groups = groups.filter((g) => g.id === selectedGroupId.value)
   }
@@ -151,6 +142,22 @@ const filteredGroups = computed(() => {
     (a, b) => effectiveRate(a) - effectiveRate(b) || a.name.localeCompare(b.name)
   )
 })
+const type=ref('all')
+const kindLabels=computed<Record<string,string>>(()=>zh.value?{all:'全部',token:'Token',image:'图片',video:'视频',per_request:'按次'}:{all:'All',token:'Token',image:'Image',video:'Video',per_request:'Request'})
+const kinds=computed(()=>['all',...new Set((props.response?.groups??[]).flatMap(g=>g.models.map(m=>m.pricing?.billing_mode||'')).filter(Boolean))])
+const entries=computed(()=>{
+  const map=new Map<string,{key:string;brand:string;offers:{group:ModelPlazaGroup;model:PlazaModel}[]}>()
+  for(const group of filteredGroups.value) for(const model of group.models){
+    if(type.value!=='all' && model.pricing?.billing_mode!==type.value)continue
+    const brand=model.platform||group.platform, key=brand+':'+model.name
+    if(!map.has(key))map.set(key,{key,brand,offers:[]})
+    map.get(key)!.offers.push({group,model})
+  }
+  return [...map.values()]
+})
+const counts=computed(()=>Object.fromEntries(['all',...platforms.value].map(b=>[b,entries.value.filter(e=>b==='all'||e.brand===b).length])))
+const sections=computed(()=>platforms.value.filter(b=>counts.value[b]&&(selectedPlatform.value==='all'||selectedPlatform.value===b)).map(brand=>({brand,models:entries.value.filter(e=>e.brand===brand)})))
+function reset(){type.value='all';selectedGroupId.value='all';selectedPlatform.value='all';selectedRate.value='all';searchQuery.value=''}
 </script>
 
 <style scoped>

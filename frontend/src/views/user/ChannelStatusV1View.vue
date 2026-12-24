@@ -1,6 +1,10 @@
 <template>
   <AppLayout>
-    <MonitorHero
+    <section class="probe-summary" data-monitor="v1">
+      <div class="probe-stats"><span v-for="state in ['operational','degraded','failed','error'] as const" :key="state">
+        {{ ({operational:'正常',degraded:'波动',failed:'失败',error:'异常'})[state] }} <b>{{ items.filter(i=>i.primary_status===state).length }}</b>
+      </span></div>
+      <MonitorHero
       :overall-status="overallStatus"
       :interval-seconds="DEFAULT_INTERVAL_SECONDS"
       :window="currentWindow"
@@ -10,6 +14,9 @@
       @refresh="refresh()"
     />
 
+    </section>
+    <StatusRows :probes="items" :period="currentWindow" :cache="detailCache" @detail="openDetail" />
+    <details class="mt-5"><summary class="cursor-pointer text-sm text-primary-500">{{ t('channelStatus.detailTitle') }} · PING</summary>
     <MonitorCardGrid
       :items="items"
       :window="currentWindow"
@@ -19,6 +26,7 @@
       @card-click="openDetail"
     />
 
+    </details>
     <MonitorDetailDialog
       :show="showDetail"
       :monitor-id="detailTarget?.id ?? null"
@@ -29,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import StatusRows from '@/components/user/monitor/StatusRows.vue'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'

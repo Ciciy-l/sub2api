@@ -233,6 +233,7 @@
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
+              <p v-if="row.quota > 0 && row.quota_used >= row.quota * 0.8" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{t('nav.lowQuota')}}</p>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
                 <div class="flex items-center gap-1.5">
@@ -1233,11 +1234,11 @@ import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
-import {
-  CC_SWITCH_USAGE_SCRIPT,
-  buildCcSwitchImportDeeplink,
-  type CcSwitchClientType
-} from '@/utils/ccswitchImport'
+import type { CcSwitchClientType } from '@/utils/ccswitchImport'
+import { selection } from '@/features/connect/clients'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+const connectRouter = useRouter()
 
 // Helper to format date for datetime-local input
 const formatDateTimeLocal = (isoDate: string): string => {
@@ -2055,33 +2056,10 @@ const importToCcswitch = (row: ApiKey) => {
 }
 
 const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = publicSettings.value?.api_base_url || window.location.origin
-  const platform = row.group?.platform || 'anthropic'
-
-  const usageScript = CC_SWITCH_USAGE_SCRIPT
-  const providerName = (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api'
-  const deeplink = buildCcSwitchImportDeeplink({
-    baseUrl,
-    platform,
-    clientType,
-    providerName,
-    apiKey: row.key,
-    usageScript
-  })
-
-  try {
-    window.open(deeplink, '_self')
-
-    // Check if the protocol handler worked by detecting if we're still focused
-    setTimeout(() => {
-      if (document.hasFocus()) {
-        // Still focused means the protocol handler likely failed
-        appStore.showError(t('keys.ccSwitchNotInstalled'))
-      }
-    }, 100)
-  } catch (error) {
-    appStore.showError(t('keys.ccSwitchNotInstalled'))
-  }
+  selection.value = { model: '', group: row.group?.name || '', platform: row.group?.platform || '',
+    client: clientType.startsWith('codex') ? 'codex' : clientType === 'gemini' ? 'gemini' : 'claude',
+    ws: clientType === 'codex-websocket', owner: useAuthStore().user?.id }
+  void connectRouter.push('/connect')
 }
 
 const handleCcsClientSelect = (clientType: CcSwitchClientType) => {

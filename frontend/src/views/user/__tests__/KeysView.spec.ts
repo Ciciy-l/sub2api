@@ -1,3 +1,7 @@
+import {selection} from '@/features/connect/clients'
+const navigate = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({push:navigate}) }))
+vi.mock('@/stores/auth', () => ({useAuthStore: () => ({user:{id:1}})}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -326,21 +330,11 @@ describe('user KeysView column settings', () => {
       await importButton.trigger('click')
       await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).toHaveBeenCalledTimes(1)
-      expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
-      const params = new URL(open.mock.calls[0][0] as string).searchParams
-      expect(params.get('app')).toBe(app)
-
-      if (webSocket === undefined) {
-        expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
-        expect(params.has('config')).toBe(false)
-      } else {
-        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
-        const [, provider] = config.split('[model_providers.sub2api]\n')
-        expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
-        expect(provider).toContain(`base_url = "${window.location.origin}"`)
-        expect(provider).toContain('experimental_bearer_token = "sk-test-key"')
-      }
+      expect(open).not.toHaveBeenCalled()
+      expect(navigate).toHaveBeenCalledWith('/connect')
+      expect(selection.value?.client).toBe(app)
+      expect(selection.value).not.toHaveProperty('key')
+      expect(selection.value?.ws).toBe(!!webSocket)
     } finally {
       open.mockRestore()
       wrapper.unmount()
@@ -374,19 +368,10 @@ describe('user KeysView column settings', () => {
 
       await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).toHaveBeenCalledTimes(1)
-      const params = new URL(open.mock.calls[0][0] as string).searchParams
-      expect(params.get('app')).toBe(app)
-
-      if (app === 'claude' || app === 'gemini') {
-        expect(params.get('endpoint')).toBe(window.location.origin)
-        expect(params.has('config')).toBe(false)
-      } else {
-        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
-        const [, provider] = config.split('[model_providers.sub2api]\n')
-        expect(provider).toContain('\nsupports_websockets = false\n')
-        expect(provider).toContain(`base_url = "${window.location.origin}"`)
-      }
+      expect(open).not.toHaveBeenCalled()
+      expect(navigate).toHaveBeenCalledWith('/connect')
+      expect(selection.value?.client).toBe(app)
+      expect(selection.value).not.toHaveProperty('key')
     } finally {
       open.mockRestore()
       wrapper.unmount()

@@ -219,9 +219,9 @@ const toggleBreakdown = async (endpoint: string) => {
 }
 
 const chartColors = [
-  '#3b82f6',
-  '#10b981',
-  '#f59e0b',
+  '#5768f8',
+  '#16ad9b',
+  '#e98958',
   '#ef4444',
   '#8b5cf6',
   '#ec4899',

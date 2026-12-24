@@ -146,16 +146,37 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
-  it('only renders user cache details when supplied, beside cache read and in the token tooltip', async () => {
+  it.each([[null, '—'], [0, '0 B'], [42, '42 B'], [1024, '1 KiB'], [1536, '1.5 KiB'], [1572864, '1.5 MiB']] as const)(
+    'shows payload %s on focus and touch', async (bytes, label) => {
+      const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', request_body_bytes: bytes }
+      const wrapper = mount(UsageTable, {
+        props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+        global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      })
+      const trigger = wrapper.get('button.group.relative')
+      await trigger.trigger('focus')
+      if (bytes == null) expect(wrapper.find('.tabular-nums.text-primary-200').exists()).toBe(false)
+      else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
+      await trigger.trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+      await trigger.trigger('click')
+      if (bytes == null) expect(wrapper.find('.tabular-nums.text-primary-200').exists()).toBe(false)
+      else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
+      wrapper.unmount()
+    }
+  )
+
+  it('renders cache details by default for admin and user tables', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 4, output_tokens: 746, cache_read_tokens: 54827, cache_creation_tokens: 4069 }
     const options = {
       props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     }
     const adminTable = mount(UsageTable, options)
-    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    expect(adminTable.get('[data-testid="cache-lines"]').classes()).toContain('flex-col')
+    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(true)
     await adminTable.find('.group.relative').trigger('mouseenter')
-    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(false)
+    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(true)
     adminTable.unmount()
 
     const userTable = mount(UsageTable, {

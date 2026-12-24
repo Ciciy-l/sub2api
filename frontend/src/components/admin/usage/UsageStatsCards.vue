@@ -1,5 +1,5 @@
 <template>
-  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+  <div class="stats-strip grid grid-cols-2 gap-3" :class="showAccountCost?'xl:grid-cols-5':'lg:grid-cols-4'">
     <div class="card p-4 flex items-center gap-3">
       <div class="rounded-lg bg-blue-100 p-2 dark:bg-blue-900/30 text-blue-600">
         <Icon name="document" size="md" />
@@ -66,16 +66,17 @@
           ${{ (stats?.total_actual_cost || 0).toFixed(4) }}
         </p>
         <p class="text-xs text-gray-400">
-          <template v-if="showAccountCost && totalAccountCost != null">
-            <span class="text-orange-500">{{ t('usage.accountCost') }} ${{ totalAccountCost.toFixed(4) }}</span>
-            <span> · </span>
-          </template>
           <span>
             {{ t('usage.standardCost') }}
             <span :class="{ 'line-through': strikeStandardCost }">${{ (stats?.total_cost || 0).toFixed(4) }}</span>
           </span>
         </p>
       </div>
+    </div>
+    <div v-if="showAccountCost" class="card p-4" data-testid="admin-account-cost" aria-live="polite">
+      <p class="text-xs font-medium text-gray-500 dark:text-dark-300">{{t('usage.accountCost')}}</p>
+      <strong class="text-xl text-primary-700 dark:text-primary-300">{{ totalAccountCost == null ? '—' : '$'+totalAccountCost.toFixed(4) }}</strong>
+      <p class="text-xs text-gray-500 dark:text-dark-300">{{t('usage.inSelectedRange')}}</p>
     </div>
     <div class="card p-4 flex items-center gap-3">
       <div class="rounded-lg bg-purple-100 p-2 dark:bg-purple-900/30 text-purple-600">
@@ -125,3 +126,8 @@ const formatTokens = (value: number) => {
 const cacheLabel = () => t('usage.cacheTotal')
 const cacheDetailLabel = () => t('usage.cacheBreakdown')
 </script>
+
+<style scoped>
+.stats-strip > div { min-width:0;overflow-wrap:anywhere }
+@media(max-width:1279px){.stats-strip > .card > .rounded-lg{display:none}.stats-strip > .card{padding:12px}.stats-strip > .card:last-child:nth-child(5){grid-column:1/-1}}
+</style>

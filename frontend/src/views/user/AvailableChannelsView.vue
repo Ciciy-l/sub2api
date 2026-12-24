@@ -9,14 +9,21 @@
       </div>
     </template>
     <div class="space-y-4">
+      <nav v-if="platforms.length" class="vendor-filters" :aria-label="locale==='zh'?'平台':'Platform'">
+        <button v-for="item in ['', ...platforms]" :key="item" type="button" :aria-pressed="platform===item" @click="platform=item">
+          {{ item ? platformLabel(item) : locale==='zh'?'全部':'All' }}
+        </button>
+      </nav>
       <p v-if="loading">{{t('common.loading')}}</p>
-      <p v-else-if="!channels.length">{{t('availableChannels.empty')}}</p>
-      <article v-for="(channel,i) in channels" :key="channel.name+i" class="channel-section">
+      <p v-else-if="!visible.length">{{t('availableChannels.empty')}}</p>
+      <article v-for="(channel,i) in visible" :key="channel.name+i" class="channel-section">
         <h2 class="text-lg font-semibold tracking-tight">{{channel.name}}</h2><p v-if="channel.description" class="mb-4 text-sm text-gray-500 dark:text-dark-300">{{channel.description}}</p>
         <section v-for="section in channel.platforms" :key="section.platform" class="mt-2">
           <div class="flex flex-wrap items-center gap-3">
-            <span v-for="g in section.groups" :key="g.id" class="badge badge-primary">{{g.name}} · {{g.is_exclusive?(locale==='zh'?'专属组':'Private'):(locale==='zh'?'公开组':'Public')}} · {{g.subscription_type}}
-              <s v-if="userGroupRates[g.id]!=null && userGroupRates[g.id]!==g.rate_multiplier" class="mx-1 text-gray-500">×{{g.rate_multiplier}}</s> ×{{userGroupRates[g.id]??g.rate_multiplier}}
+            <span v-for="g in section.groups" :key="g.id" class="badge badge-primary flex-wrap max-w-full !whitespace-normal break-all">{{g.name}} · {{g.is_exclusive?(locale==='zh'?'专属组':'Private'):(locale==='zh'?'公开组':'Public')}}
+              <s v-if="userGroupRates[g.id]!=null && userGroupRates[g.id]!==g.rate_multiplier" class="mx-1 text-gray-500">×{{g.rate_multiplier}}</s>
+              <template v-if="userGroupRates[g.id]!=null && userGroupRates[g.id]!==g.rate_multiplier"> → {{locale==='zh'?'专属倍率':'Personal rate'}} </template>
+              ×{{userGroupRates[g.id]??g.rate_multiplier}}
               <span v-if="g.peak_rate_enabled"> · {{g.peak_start}}–{{g.peak_end}} ×{{g.peak_rate_multiplier}}</span>
             </span>
           </div>
@@ -41,9 +48,10 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelTile from '@/components/modelPlaza/ModelTile.vue'
 import type {UserChannelPlatformSection,UserSupportedModel} from '@/api/channels'
-import type {ModelPlazaGroup} from '@/api/modelPlaza'
+import {platformLabel} from '@/utils/platformColors'
+import {getModelPlaza,type PlazaOfficialPricing,type ModelPlazaGroup} from '@/api/modelPlaza'
 function asOffers(section:UserChannelPlatformSection,m:UserSupportedModel){
-  return section.groups.map(g=>({group:{...g,user_rate_multiplier:userGroupRates.value[g.id]} as ModelPlazaGroup,model:{...m,official_pricing:null}}))
+  return section.groups.map(g=>({group:{...g,user_rate_multiplier:userGroupRates.value[g.id]} as ModelPlazaGroup,model:{...m,official_pricing:refs.value.get(JSON.stringify([m.platform||section.platform,m.name]))??null}}))
 }
 import userChannelsAPI, { type UserAvailableChannel } from '@/api/channels'
 import userGroupsAPI from '@/api/groups'
@@ -56,11 +64,33 @@ const appStore = useAppStore()
 
 const channels = ref<UserAvailableChannel[]>([])
 const userGroupRates = ref<Record<number, number>>({})
+const platform = ref('')
+const platforms = computed(()=>[...new Set(channels.value.flatMap(c=>c.platforms.map(s=>s.platform)))].sort())
+const visible = computed(()=>channels.value.map(c=>({...c, platforms:c.platforms.filter(s=>!platform.value||platform.value===s.platform)})).filter(c=>c.platforms.length))
+const refs = ref(new Map<string, PlazaOfficialPricing|null>())
+let generation = 0
+async function loadReferences(id:number) {
+  if(appStore.cachedPublicSettings?.model_plaza_enabled !== true)return
+  try {
+    const {groups} = await getModelPlaza()
+    const index = new Map<string, PlazaOfficialPricing|null>()
+    for(const g of groups) for(const m of g.models){
+      if(!m.official_pricing || m.pricing?.billing_mode!=='token')continue
+      const key = JSON.stringify([m.platform||g.platform,m.name])
+      // Conflicting catalog entries cannot safely serve as a reference.
+      if(index.has(key) && JSON.stringify(index.get(key))!==JSON.stringify(m.official_pricing))index.set(key,null)
+      else index.set(key,m.official_pricing)
+    }
+    if(id===generation && appStore.cachedPublicSettings?.model_plaza_enabled)refs.value=index
+  } catch { /* Optional reference prices must not block authorized channels. */ }
+}
 const loading = ref(false)
 const monitorEnabled = computed(() => appStore.cachedPublicSettings?.channel_monitor_enabled === true)
 
 async function loadChannels() {
   loading.value = true
+  refs.value.clear()
+  const id = ++generation
   try {
     // 渠道列表和用户专属倍率并发拉取。专属倍率失败不阻塞渠道展示——
     // 失败时只是无法渲染专属倍率角标，降级为仅显示默认倍率。
@@ -71,7 +101,9 @@ async function loadChannels() {
         return {} as Record<number, number>
       }),
     ])
-    channels.value = list
+    channels.value = list.map(c=>({...c,platforms:c.platforms.filter(s=>s.groups.length>0)}))
+    if(!platforms.value.includes(platform.value))platform.value=''
+    void loadReferences(id)
     userGroupRates.value = rates
   } catch (err: unknown) {
     appStore.showError(extractApiErrorMessage(err, t('common.error')))

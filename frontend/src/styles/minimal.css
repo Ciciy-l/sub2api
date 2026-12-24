@@ -78,8 +78,7 @@ body, .minimal-shell, .minimal-home {
 @media (max-width: 640px) {
   .metric-card > div { align-items: flex-start; flex-direction: column; gap: 8px }
 }
-.minimal-shell { --content: 1140px }
-.minimal-shell:has(.workspace-admin) { --content: 1480px }
+.minimal-shell { --content: 1480px }
 .workspace,.workspace-heading,.topline { width: min(92%,var(--content)); margin: auto }
 .minimal-shell main.workspace { padding: 0 0 64px }
 .workspace-heading { margin: 34px auto 24px }
@@ -162,7 +161,6 @@ body, .minimal-shell, .minimal-home {
   .catalog-filters { padding:14px }
 }
 .catalog-controls,.vendor-filters,.type-switch,.tile-heading,.tile-choices,.price-extra,.model-tile footer,.vendor-section h2,.live-banner,.health-list header,.probe-stats { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
-.catalog-controls .input { flex:1; min-width:210px; max-width:400px }
 .catalog-controls select,.model-tile select,.type-switch { background:var(--leyia-surface); border:1px solid var(--leyia-rule); border-radius:9px; padding:8px 12px; font-size:13px; max-width:100%; color:var(--leyia-ink) }
 .type-switch { padding:4px; gap:2px; margin-right:auto }
 .type-switch button,.vendor-filters button { padding:5px 12px; border-radius:6px; font-size:13px }
@@ -211,7 +209,7 @@ body, .minimal-shell, .minimal-home {
 .interval-rate small { display:none }
 @media(max-width:1100px){.tile-grid,.nav-pinned .tile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:920px){.health-row { grid-template-columns:1fr auto; gap:12px; padding:16px }.health-label{display:none}.ribbon{grid-column:1/-1; gap:1px}.interval-rate{grid-row:2;grid-column:2}.interval-rate small{display:block}.spark{max-width:245px}.health-pill{justify-self:end}.probe-stats span{padding:6px 10px}.probe-stats{gap:5px}}
-@media(max-width:700px){.tile-grid{grid-template-columns:1fr}.catalog-controls .input{max-width:none;flex-basis:100%}.vendor-filters{gap:6px}.vendor-filters button{padding:6px 9px}.price-grid b{font-size:14px}.type-switch{order:3}.catalog-controls select{max-width:48%}.probe-stats{display:grid;width:100%;grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.tile-grid{grid-template-columns:1fr}.vendor-filters{gap:6px}.vendor-filters button{padding:6px 9px}.price-grid b{font-size:14px}.probe-stats{display:grid;width:100%;grid-template-columns:1fr 1fr}}
 .link-area { flex:1 1 0; position:relative; min-width:54px }
 .link-area .primary-links { width:100%; justify-content:center }
 .measure-clip { position:absolute; width:100%; height:0; overflow:hidden; visibility:hidden }
@@ -228,14 +226,22 @@ body, .minimal-shell, .minimal-home {
 .measure-links span { flex:none }
 @media(max-width:360px){.topline .brand-link span{display:none}.access-summary>div{padding:10px}}
 @media(min-width:1100px) and (max-width:1320px){.nav-pinned .tile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.catalog-controls { flex-wrap:nowrap;gap:8px }
-.catalog-controls .input { flex:1 1 200px; min-width:128px;max-width:none }
-.catalog-controls .type-switch { flex-wrap:nowrap; white-space:nowrap; margin:0 }
-.catalog-controls .vendor-filters { flex:0 1 auto;min-width:0;overflow:auto;flex-wrap:nowrap;gap:4px;scrollbar-width:thin }
-.catalog-controls .vendor-filters button { flex-shrink:0; white-space:nowrap; padding:6px 9px;gap:4px }
-.catalog-controls select { max-width:145px;min-width:95px }
-@media(max-width:960px){.catalog-controls{flex-wrap:wrap}.catalog-controls .vendor-filters{order:5;flex:1 0 100%}.catalog-controls .input{flex-basis:160px}}
-@media(max-width:600px){.catalog-controls .input{flex-basis:100%}.catalog-controls .type-switch button{padding-inline:7px}.catalog-controls select{min-width:0;flex:1;padding-inline:3px}}
+.catalog-controls { gap:8px }
+.catalog-controls .input { flex:1 1 160px; min-width:128px }
+.catalog-controls .type-switch { margin:0 }
+.catalog-controls .type-switch button { white-space:nowrap }
+.catalog-controls select { max-width:180px; min-width:95px }
+.catalog-vendors { justify-content:flex-start; gap:8px }
+.catalog-vendors button { max-width:100%; overflow-wrap:anywhere; padding:6px 9px; gap:4px }
+@media(max-width:960px){
+  .catalog-controls .input { flex-basis:100% }
+  .catalog-controls select { min-width:0; flex:1 1 110px; max-width:none }
+}
+@media(max-width:600px){
+  .catalog-controls .type-switch { flex-basis:100%; justify-content:space-between }
+  .catalog-controls .type-switch button { flex:auto; padding-inline:4px }
+  .catalog-controls select { padding-inline:6px }
+}
 
 /* Quiet controls for the working views. Keep amount and unit on a stable baseline. */
 :root:not(.dark) {

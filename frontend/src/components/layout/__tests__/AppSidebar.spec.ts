@@ -10,10 +10,9 @@ const stylePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../sty
 const styleSource = readFileSync(stylePath, 'utf8')
 
 describe('AppSidebar custom SVG styles', () => {
-  it('does not override uploaded SVG fill or stroke colors', () => {
-    expect(componentSource).toContain('.sidebar-svg-icon {')
-    expect(componentSource).toContain('color: currentColor;')
-    expect(componentSource).toContain('display: block;')
+  it('uses the shared renderer for every menu without blanket paint overrides', () => {
+    expect(componentSource.match(/<MenuSvgIcon v-if="item.iconSvg"/g)).toHaveLength(3)
+    expect(componentSource).not.toContain('v-html="sanitizeSvg(item.iconSvg)"')
     expect(componentSource).not.toContain('stroke: currentColor;')
     expect(componentSource).not.toContain('fill: none;')
   })

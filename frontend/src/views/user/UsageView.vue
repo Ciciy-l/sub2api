@@ -172,8 +172,8 @@
 
       </div>
       <div v-if="usageStats && activeTab === 'usage'" class="flex justify-between gap-2 text-sm">
-        <span>{{ t('dashboard.requests') }}　{{ usageStats.total_requests?.toLocaleString() }}</span>
-        <strong>{{ t('usage.totalSpend') }}　$ {{ Number(usageStats.total_actual_cost || 0).toFixed(4) }}</strong>
+        <span>{{ t('dashboard.requests') }}&#x3000;{{ usageStats.total_requests?.toLocaleString() }}</span>
+        <strong>{{ t('usage.totalSpend') }}&#x3000;$ {{ Number(usageStats.total_actual_cost || 0).toFixed(4) }}</strong>
       </div>
       <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">

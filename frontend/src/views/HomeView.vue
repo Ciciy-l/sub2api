@@ -191,7 +191,7 @@
         <div class="mb-12 flex flex-col items-center justify-between gap-12 lg:flex-row lg:gap-16">
           <!-- Left: Text Content -->
           <div class="flex-1 text-center lg:text-left">
-            <div class="mb-6 font-mono text-xs font-semibold tracking-widest text-primary-600 dark:text-primary-300">●　{{ siteName }}　/　AI GATEWAY</div>
+            <div class="mb-6 font-mono text-xs font-semibold tracking-widest text-primary-600 dark:text-primary-300">●&#x3000;{{ siteName }}&#x3000;/&#x3000;AI GATEWAY</div>
             <h1 class="mb-6 text-[clamp(2.4rem,5vw,4.6rem)] font-bold leading-[1.14] tracking-[-.05em]">
               {{ t('home.headline') }}<br>
               <span class="text-primary-600 dark:text-primary-300">{{ t('home.headlineAccent') }}</span>

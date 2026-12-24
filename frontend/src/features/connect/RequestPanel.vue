@@ -11,7 +11,7 @@
         <h2>{{r.model}}</h2><small>{{new Date(r.created_at).toLocaleString()}} · {{r.inbound_endpoint||'—'}}</small>
         <h3>{{tr('响应耗时','Response time')}} <b>{{ms(r.duration_ms)}}</b></h3>
         <div v-if="times.percent!=null" class="bar"><i :style="{width:times.percent+'%'}"/></div>
-        <div class="split"><span>{{tr('首字','First token')}}　{{ms(r.first_token_ms)}}</span><span>{{tr('后续','Remaining')}}　{{ms(times.tail)}}</span></div>
+        <div class="split"><span>{{tr('首字','First token')}}&#x3000;{{ms(r.first_token_ms)}}</span><span>{{tr('后续','Remaining')}}&#x3000;{{ms(times.tail)}}</span></div>
         <p v-if="times.speed!=null">{{tr('估算输出速度','Estimated output')}} ≈ {{times.speed.toFixed(1)}} tok/s · {{tr('首字后输出量除以后续时长','Tokens after first / remaining time')}}</p>
         <p v-if="times.percent!=null">{{ times.percent>=50 ? tr('等待首字占总耗时至少一半，建议对照同时段渠道首字表现。','At least half the time preceded the first token. Check channel latency.') : tr('首字后耗时占比更高。对比相同模型的输出长度和速度。','Most time followed the first token. Compare output length and speed for this model.') }}</p>
         <p v-else>{{tr('缺少有效分段时间，无法拆分耗时。','Timing breakdown unavailable.')}}</p>
@@ -19,7 +19,7 @@
         <table><thead><tr><th>{{tr('项目','Item')}}</th><th>Tokens</th><th>{{tr('记录费用','Recorded cost')}}</th></tr></thead>
           <tbody><tr v-for="line in lines" :key="line.label"><td>{{line.label}}</td><td>{{line.count?.toLocaleString()??'—'}}</td><td>{{money(line.cost)}}</td></tr></tbody></table>
         <div class="split"><span>{{tr('缓存命中率','Cache hit rate')}}</span><b>{{ratio==null?'—':ratio.toFixed(2)+'%'}}</b></div>
-        <small v-if="ttl">{{tr('创建明细（已计入合计）','Write buckets (not additive)')}}　{{ttl}}</small>
+        <small v-if="ttl">{{tr('创建明细（已计入合计）','Write buckets (not additive)')}}&#x3000;{{ttl}}</small>
         <p v-if="ratio===0">{{tr('本次未读取缓存。核对可复用前缀和有效期。','No cache reads. Check shared prefix and TTL.')}}</p>
         <p v-if="r.billing_mode && r.billing_mode!=='token'">{{tr('按次或媒体计费可能没有 Token 分项。','Request or media charges may not have a token breakdown.')}} {{r.image_count ? r.image_count+' × '+(r.image_size||'') : ''}}</p>
         <div class="split"><span>{{tr('标准费用','Standard')}}</span><b>{{money(r.total_cost)}}</b></div>

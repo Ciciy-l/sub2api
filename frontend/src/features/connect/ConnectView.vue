@@ -26,16 +26,16 @@
             <select v-model="os" class="input" aria-label="OS"><option>macOS</option><option>Windows</option><option>Linux</option></select>
             <p>{{ tips[tool] }}</p>
             <a :href="tools[tool][2]" target="_blank" rel="noopener noreferrer">{{ tr('查看安装与使用说明','Installation and usage') }} ↗</a>
-            <h3>01　{{ tr('核对模型与端点','Check model and endpoint') }}</h3>
+            <h3>01&#x3000;{{ tr('核对模型与端点','Check model and endpoint') }}</h3>
             <div class="pair"><span>{{ selected?.model || 'YOUR_MODEL_ID' }} · {{ selected?.group || tr('按密钥所属分组','Key group') }}</span></div>
             <p>{{ tr('请核对密钥分组是否支持该模型和协议。这里只生成模板，不验证权限。','Verify group and protocol access. Templates do not verify access.') }}</p>
             <div class="pair"><code>{{ address || '—' }}</code><button :disabled="!root" @click="copyToClipboard(address)">{{ tr('复制地址','Copy URL') }}</button></div>
-            <h3>02　{{ tr('配置客户端','Configure client') }}</h3>
+            <h3>02&#x3000;{{ tr('配置客户端','Configure client') }}</h3>
             <p>{{ tr('先备份，再合并所需字段。仅在本机替换占位符，切勿提交含密钥的文件。','Back up and merge only required fields. Replace placeholders locally. Never commit secrets.') }}</p>
             <div class="pair"><router-link :to="auth.isAuthenticated?'/keys':'/login'">{{ auth.isAuthenticated?t('nav.apiKeys'):t('home.login') }} ↗</router-link></div>
             <template v-if="root"><div class="pair"><code>{{ path }}</code><button @click="copyToClipboard(config[1])">{{ tr('复制模板','Copy template') }}</button></div><pre>{{ config[1] }}</pre></template>
             <p v-else>{{ tr('请联系管理员确认 API 地址。','Contact the administrator to verify the endpoint.') }}</p>
-            <h3>03　{{ tr('发送测试消息','Send a test message') }}</h3>
+            <h3>03&#x3000;{{ tr('发送测试消息','Send a test message') }}</h3>
             <pre v-if="config[2] && root">{{ config[2] }}</pre>
             </details>
             <p>{{ tr('配置后发送测试消息，再按时间和模型核对记录。调用可能产生费用。','Restart the client, select the model and send a short greeting. Usage may be billed. Match the time and model in logs after processing.') }}</p>

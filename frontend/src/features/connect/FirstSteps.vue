@@ -1,9 +1,9 @@
 <template>
   <aside v-if="!hidden" class="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
     <b>{{ zh?'首次调用':'First request' }}</b>
-    <router-link to="/keys">01　{{ t('nav.apiKeys') }}</router-link>
-    <router-link to="/connect">02　{{ t('nav.connect') }}</router-link>
-    <router-link v-if="!auth.isSimpleMode" to="/usage">03　{{t('nav.usage')}}</router-link>
+    <router-link to="/keys">01&#x3000;{{ t('nav.apiKeys') }}</router-link>
+    <router-link to="/connect">02&#x3000;{{ t('nav.connect') }}</router-link>
+    <router-link v-if="!auth.isSimpleMode" to="/usage">03&#x3000;{{t('nav.usage')}}</router-link>
     <button class="btn btn-ghost" @click="skip">{{zh?'跳过':'Skip'}} ×</button>
   </aside>
 </template>

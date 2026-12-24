@@ -59,7 +59,7 @@ func TestRetentionPressure(t *testing.T) {
 	// Simulate another process holding the transaction lock. No cursor advance.
 	holder, err := db.Begin()
 	require.NoError(t, err)
-	defer holder.Rollback()
+	defer func() { _ = holder.Rollback() }() // Also runs after commit or explicit rollback.
 	_, err = holder.Exec("SELECT pg_advisory_xact_lock(721930225)")
 	require.NoError(t, err)
 	var c sweep
@@ -90,7 +90,7 @@ func TestRetentionPressure(t *testing.T) {
 	cleanup()
 	tx, e := db.Begin()
 	require.NoError(t, e)
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Also runs after commit or explicit rollback.
 	_, e = tx.Exec("LOCK TABLE leyia.request_metrics IN ACCESS EXCLUSIVE MODE")
 	require.NoError(t, e)
 	checkpoint := c

@@ -117,7 +117,7 @@ func TestReviewDroppedAck(t *testing.T) {
 		for _, v := range batch {
 			require.NoError(t, <-v.resultCh)
 		}
-		wire.Close()
+		_ = wire.Close()
 		stop()
 		var named, empty int
 		require.NoError(t, db.QueryRow("SELECT count(request_id),count(*) FILTER (WHERE request_id IS NULL) FROM usage_logs").Scan(&named, &empty))

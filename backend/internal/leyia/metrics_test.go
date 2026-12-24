@@ -103,7 +103,7 @@ func TestMetricsPostgres(t *testing.T) {
 	require.Equal(t, uint64(1), s.reads.Load())
 	tx, err := db.Begin()
 	require.NoError(t, err)
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Also runs after commit or explicit rollback.
 	_, err = tx.Exec("LOCK TABLE leyia.request_metrics IN ACCESS EXCLUSIVE MODE")
 	require.NoError(t, err)
 	start := time.Now()
@@ -141,7 +141,7 @@ func TestMetricsPostgres(t *testing.T) {
 	blocked.stopAccepting()
 	hold, err := db.Begin()
 	require.NoError(t, err)
-	defer hold.Rollback()
+	defer func() { _ = hold.Rollback() }() // Also runs after commit or explicit rollback.
 	_, err = hold.Exec("LOCK TABLE leyia.request_metrics IN ACCESS EXCLUSIVE MODE")
 	require.NoError(t, err)
 	limited, cancel := context.WithTimeout(ctx, 60*time.Millisecond)

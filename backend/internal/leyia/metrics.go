@@ -35,7 +35,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Also runs after commit or explicit rollback.
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(721930224); CREATE SCHEMA IF NOT EXISTS leyia; CREATE TABLE IF NOT EXISTS leyia.migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz DEFAULT now())"); err != nil {
 		return err
 	}
@@ -115,14 +115,14 @@ func Start(dsn string) func() {
 		var exists bool
 		err = db.QueryRowContext(ctx, "SELECT to_regclass('leyia.settings') IS NOT NULL").Scan(&exists)
 		if err != nil || !exists {
-			db.Close()
+			_ = db.Close()
 			if err == nil && defaults.Days >= 1 && defaults.Days <= 3650 {
 				return (&store{days: defaults.Days}).maintain(dsn)
 			}
 			return noop
 		}
 	} else if err = migrate(ctx, db); err != nil {
-		db.Close()
+		_ = db.Close()
 		log.Printf("leyia: migration unavailable (%T); disabled", err)
 		return noop
 	}
@@ -130,7 +130,7 @@ func Start(dsn string) func() {
 	s.managed = true
 	m := &controller{store: s, fallback: defaults}
 	if !live.CompareAndSwap(nil, m) {
-		db.Close()
+		_ = db.Close()
 		return noop
 	}
 	if _, err = m.refresh(ctx); err != nil {
@@ -156,7 +156,7 @@ func Start(dsn string) func() {
 		stopCleaner()
 		<-done
 		s.report()
-		db.Close()
+		_ = db.Close()
 	})
 }
 
@@ -323,7 +323,7 @@ func (s *store) Lookup(parent context.Context, keys []Key) map[Key]hooks.Fields 
 		}
 		return nil
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // Iteration errors are checked via rows.Err().
 	out := make(map[Key]hooks.Fields)
 	for rows.Next() {
 		var k Key

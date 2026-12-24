@@ -45,7 +45,7 @@ func (s *store) step(parent context.Context, db *sql.DB, c *sweep) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Also runs after commit or explicit rollback.
 	var locked bool
 	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(721930225)").Scan(&locked); err != nil {
 		return false, err

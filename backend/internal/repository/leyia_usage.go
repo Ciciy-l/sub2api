@@ -60,7 +60,7 @@ func insertObserved(ctx context.Context, db sqlExecutor, query string, args []an
 		hooks.Unconfirmed(len(pending))
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // Iteration errors are checked via rows.Err().
 	type confirmed struct {
 		id  int64
 		obs *usageObservation

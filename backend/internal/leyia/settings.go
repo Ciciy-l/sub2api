@@ -45,7 +45,7 @@ func environment() Settings {
 var ErrConflict = errors.New("settings changed")
 var ErrReadOnly = errors.New("cleanup only")
 var ErrInvalid = errors.New("invalid retention")
-var unavailable = errors.New("settings unavailable")
+var errUnavailable = errors.New("settings unavailable")
 var live atomic.Pointer[controller]
 
 type controller struct {
@@ -86,7 +86,7 @@ func (m *controller) refresh(ctx context.Context) (Settings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return Settings{}, unavailable
+		return Settings{}, errUnavailable
 	}
 	v := m.fallback
 	var raw []byte
@@ -95,11 +95,11 @@ func (m *controller) refresh(ctx context.Context) (Settings, error) {
 		// Do not merge partial or damaged payloads with permissive defaults.
 		var fields map[string]any
 		if json.Unmarshal(raw, &fields) != nil || len(fields) != 4 || json.Unmarshal(raw, &v.Config) != nil {
-			return Settings{}, unavailable
+			return Settings{}, errUnavailable
 		}
 		for _, key := range []string{"body", "attempts", "upstream", "days"} {
 			if fields[key] == nil {
-				return Settings{}, unavailable
+				return Settings{}, errUnavailable
 			}
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -114,14 +114,14 @@ func (m *controller) refresh(ctx context.Context) (Settings, error) {
 func ReadSettings(ctx context.Context) (Settings, error) {
 	m := live.Load()
 	if m == nil {
-		return Settings{}, unavailable
+		return Settings{}, errUnavailable
 	}
 	return m.refresh(ctx)
 }
 func SaveSettings(ctx context.Context, revision int64, next Config) (Settings, error) {
 	m := live.Load()
 	if m == nil {
-		return Settings{}, unavailable
+		return Settings{}, errUnavailable
 	}
 	if next.Days < 1 || next.Days > 3650 || revision < 0 {
 		return Settings{}, ErrInvalid
@@ -132,13 +132,13 @@ func SaveSettings(ctx context.Context, revision int64, next Config) (Settings, e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return Settings{}, unavailable
+		return Settings{}, errUnavailable
 	}
 	tx, err := m.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Settings{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Also runs after commit or explicit rollback.
 	// Serialize with cleanup, including the first insertion (no row to lock yet).
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(721930225)"); err != nil {
 		return Settings{}, err

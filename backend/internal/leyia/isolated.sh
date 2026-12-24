@@ -26,7 +26,7 @@ check store '^(TestMetricsPostgres|TestRetentionPressure)$'
 check repo '^(TestLeyiaAdapterPostgres|TestReviewDroppedAck)$'
 cp internal/leyia/testdata/* "$d/"
 cd "$d"
-export MASKS='111 000'
+export MASKS='111 100 000'
 python3 -I seed.py >seed.sql
 docker exec "$net-pg" createdb -U postgres bench
 docker run --rm -d --name "$net-cache" --network "$net" --network-alias cache redis:7-alpine >/dev/null
@@ -43,6 +43,12 @@ launch(){
 launch 0 0 0
 docker stop -t 10 "$net-app" >/dev/null
 sql <seed.sql
+python3 -I access.py init | sql
+probe(){
+ python3 -I access.py "$1" "$known" "$size" "$old" | docker exec -i "$net-mock" node /access.cjs
+}
+docker cp access.cjs "$net-mock:/access.cjs"
+old=0
 for combo in $MASKS;do
  launch "${combo:0:1}" "${combo:1:1}" "${combo:2:1}" >/dev/null
  base=$(sql -c 'select coalesce(max(id),0) from usage_logs'); bal=$(sql -c 'select balance from users where id=1')
@@ -54,6 +60,18 @@ for combo in $MASKS;do
    if [[ $rows == 90 ]]; then break; fi
    sleep .2
  done
+ if [[ $combo == 100 ]]; then
+   for i in {1..60}; do
+     known=$(sql -c "select max(usage_log_id) from leyia.request_metrics where usage_log_id>$base")
+     if [[ -n $known ]]; then break; fi
+     sleep .1
+   done
+   size=$(sql -c "select request_body_bytes from leyia.request_metrics where usage_log_id=$known")
+   probe 100
+ elif [[ $combo == 000 ]]; then
+   old=$(sql -c 'select max(id) from usage_logs')
+   probe 000
+ fi
  docker stop -t 10 "$net-app" >/dev/null
  docker logs "$net-mock" >upstream.log
  sql -c "select id,request_id,inbound_endpoint,upstream_endpoint,account_id,actual_cost,api_key_id,model,upstream_model,stream from usage_logs where id>$base order by id" >"$combo.usage"
@@ -62,3 +80,6 @@ for combo in $MASKS;do
  wc -l "$combo.requests" "$combo.usage" "$combo.metrics"
  python3 -I verify.py "$combo"
 done
+# With collection restored, historical samples return but unmeasured rows stay empty.
+launch 1 0 0
+probe 100

@@ -11,19 +11,26 @@ d=$(mktemp -d); trap 'rm -r "$d"' EXIT
 export GIT_INDEX_FILE="$d/index" GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --path-format=absolute --git-path objects)" GIT_OBJECT_DIRECTORY="$d/objects"
 mkdir "$GIT_OBJECT_DIRECTORY"
 export GIT_AUTHOR_NAME=Preflight GIT_AUTHOR_EMAIL=check@example.invalid GIT_COMMITTER_NAME=Preflight GIT_COMMITTER_EMAIL=check@example.invalid
-# The CI workflow is fork-specific. Review it separately when upgrading.
-# The two labels are part of the .3 UI. Apply only their prerequisites
-# in the temporary index, without bringing over the rest of the UI.
-git diff --binary "$up" "$base" -- frontend/src/i18n/locales/{en,zh}/dashboard.ts > "$d/labels"
-git diff --binary "$base" "$tip" -- backend frontend > "$d/patch"
+# Reviewed UI is a separate layer. Bind its allowlist to the exact merge source.
+ui=3922d957df9c7332866c62924f8c757707fddbe9
+git merge-base --is-ancestor "$ui" "$tip"
+git diff --name-only "$base" "$ui" -- frontend > "$d/ui"
+test "$(wc -l < "$d/ui")" -eq 16
 git diff --name-only "$base" "$tip" > "$d/paths"
+product=()
 while IFS= read -r path; do
  case "$path" in
- .github/workflows/backend-ci.yml|backend/internal/leyia/*|backend/internal/*/leyia_*.go|backend/cmd/server/leyia_usage.go) ;;
- backend/cmd/server/main.go) ;;
+ .github/workflows/backend-ci.yml|backend/cmd/server/VERSION|deploy/compose.leyia.yml|docs/leyia-4.md)
+   echo "Review release metadata separately: $path"; continue ;;
+ backend/internal/leyia/*|backend/internal/*/leyia_*.go|backend/cmd/server/leyia_usage.go) ;;
+ backend/cmd/server/main.go|frontend/src/components/admin/usage/__tests__/UsageTable.spec.ts) ;;
  backend/internal/handler/admin/scoped_admin_usage_response.go|backend/internal/handler/usage_handler.go|backend/internal/handler/openai_gateway_handler.go|backend/internal/pkg/httputil/body.go|backend/internal/repository/http_upstream.go|backend/internal/repository/usage_log_repo_insert.go|backend/internal/service/gateway_service.go|backend/internal/service/gateway_usage_billing.go|backend/internal/service/gemini_messages_compat_service.go|backend/internal/service/openai_plugin_transport.go|backend/internal/service/openai_ws_forwarder_v2.go|frontend/src/i18n/locales/??/dashboard.ts) ;;
- *) echo "Unexpected file $path"; exit 1;; esac
+ *) grep -Fxq "$path" "$d/ui" || { echo "Unexpected file $path"; exit 1; };; esac
+ product+=("$path")
 done < "$d/paths"
+# Include only prerequisites on these exact paths, never the entire fork.
+git diff --binary "$up" "$base" -- "${product[@]}" > "$d/labels"
+git diff --binary "$base" "$tip" -- "${product[@]}" > "$d/patch"
 trial_apply(){
  git read-tree "$1" || return 2
  git apply --cached "$d/labels" || return 2
@@ -32,10 +39,9 @@ trial_apply(){
  git write-tree
 }
 trial=$(trial_apply "$up")
-while IFS= read -r path; do
- [[ $path == .github/* ]] && continue
+for path in "${product[@]}"; do
  git diff --quiet "$trial" "$tip" -- "$path" || { echo "Base mismatch $path"; exit 1; }
-done < "$d/paths"
+done
 synthetic(){
  git read-tree "$up"
  blob=$(printf '%s\n' 'Synthetic forward check' |git hash-object -w --stdin)
@@ -59,5 +65,5 @@ git merge-base --is-ancestor "$up" "$1"
 git diff --name-only "$up" "$1" > "$d/changed"
 echo 'Manually review overlapping paths, migrations and workflows:'
 grep -Fx -f "$d/paths" "$d/changed" || :
-grep -E '^(backend/migrations/|.github/workflows/)' "$d/changed" || :
+grep -E '^(backend/(migrations/|ent/|go\.(mod|sum))|[.]github/workflows/|frontend/(package.json|pnpm-lock.yaml))' "$d/changed" || :
 trial_apply "$1"

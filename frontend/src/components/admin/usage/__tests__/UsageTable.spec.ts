@@ -18,16 +18,20 @@ import { h, nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
+import enDashboard from '@/i18n/locales/en/dashboard'
+import zhDashboard from '@/i18n/locales/zh/dashboard'
 import UsageTable from '../UsageTable.vue'
 import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 
 let locale: 'en' | 'zh' = 'en'
 const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
+    'usage.requestBodyBytes': enDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
   },
   zh: {
+    'usage.requestBodyBytes': zhDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
   },
@@ -165,6 +169,33 @@ describe('admin UsageTable tooltip', () => {
       wrapper.unmount()
     }
   )
+
+  it.each(['zh', 'en'] as const)('renders a single localized size in both usage tables (%s)', async (language) => {
+    const previous = locale
+    locale = language
+    try {
+      const label = language === 'zh' ? '请求体大小' : 'Request body size'
+      for (const admin of [false, true]) {
+        const row = { ...baseImageRow, image_count: 0, billing_mode: 'token' }
+        const wrapper = mount(UsageTable, {
+          props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }], showAccountBilling: admin, showUpstreamEndpoint: admin, flat: admin },
+          global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+        })
+        const trigger = wrapper.get('button.group.relative')
+        await trigger.trigger('mouseenter')
+        expect(wrapper.get('[role="tooltip"]').text()).not.toContain(label)
+        await trigger.trigger('mouseleave')
+        await wrapper.setProps({ data: [{ ...row, request_body_bytes: 159 }] })
+        await wrapper.get('button.group.relative').trigger('focus')
+        const tip = wrapper.get('[role="tooltip"] .whitespace-nowrap')
+        expect(tip.text().split(label)).toHaveLength(2)
+        expect(tip.get('.tabular-nums.text-primary-200').element.parentElement?.textContent).toBe(label + '159 B')
+        wrapper.unmount()
+      }
+    } finally {
+      locale = previous
+    }
+  })
 
   it('renders cache details by default for admin and user tables', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 4, output_tokens: 746, cache_read_tokens: 54827, cache_creation_tokens: 4069 }

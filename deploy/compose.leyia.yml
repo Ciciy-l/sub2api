@@ -1,0 +1,10 @@
+# Overlay for deploy/docker-compose.yml. Use an explicitly verified fork image.
+services:
+  sub2api:
+    image: ${LEYIA_IMAGE:?Set LEYIA_IMAGE to the verified fork image and digest}
+    environment:
+      LEYIA_REQUEST_METRICS: "${LEYIA_REQUEST_METRICS:-0}"
+      LEYIA_UPSTREAM_ATTEMPTS: "${LEYIA_UPSTREAM_ATTEMPTS:-0}"
+      LEYIA_UPSTREAM_BYTES: "${LEYIA_UPSTREAM_BYTES:-0}"
+      LEYIA_CLEANUP_ONLY: "${LEYIA_CLEANUP_ONLY:-0}"
+      LEYIA_METRICS_DAYS: "${LEYIA_METRICS_DAYS:-30}"

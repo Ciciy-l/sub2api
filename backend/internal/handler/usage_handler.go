@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/view"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
@@ -289,7 +290,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Paginated(c, h.userUsageLogs(c, records), result.Total, page, pageSize)
+	response.Paginated(c, view.UserPage(c, h.userUsageLogs(c, records)), result.Total, page, pageSize)
 }
 
 // ListErrors handles listing the current user's failed requests (redacted).
@@ -433,7 +434,7 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, &h.userUsageLogs(c, []service.UsageLog{*record})[0])
+	response.Success(c, view.UserItem(c, &h.userUsageLogs(c, []service.UsageLog{*record})[0]))
 }
 
 // Stats handles getting usage statistics

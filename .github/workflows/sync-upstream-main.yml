@@ -1,0 +1,200 @@
+name: Sync official main
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-official-main-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'Ciciy-l/sub2api' &&
+      github.repository_id == '1505212527' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Verify source, preserve fork workflows and fast-forward main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -S - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.request as http
+          from functools import cache
+
+          FORK = '/repos/Ciciy-l/sub2api'
+          SOURCE = '/repos/Wei-Shaw/sub2api'
+          FORK_ID = 'R_kgDOWbe4bw'
+          SOURCE_ID = 'R_kgDOQqyBLg'
+          MAIN = 'refs/heads/main'
+          INITIAL = '7c874acaf2f58dda0652ede6d23d3a707f2a5554'
+          TRAILER = 'Upstream-Main: Wei-Shaw/sub2api@'
+
+
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit(reason)
+
+
+          def oid(value):
+              require(re.fullmatch('[0-9a-f]{40}', value), 'Invalid Git object ID')
+              return value
+
+
+          # Only GitHub object metadata is read. No checkout, actions, submodules or project scripts.
+          class NoRedirect(http.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  raise SystemExit('Unexpected GitHub redirect')
+
+
+          client = http.build_opener(NoRedirect)
+
+
+          def api(path, data=None):
+              req = http.Request('https://api.github.com' + path,
+                                 data=None if data is None else json.dumps(data).encode(),
+                                 headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                                          'User-Agent': 'Ciciy-l-sub2api-main-sync',
+                                          'Accept': 'application/vnd.github+json',
+                                          'Content-Type': 'application/json'})
+              with client.open(req, timeout=45) as response:
+                  result = json.load(response)
+              require(not result.get('errors'), 'GitHub rejected the query or ref transaction')
+              return result
+
+
+          def tips():
+              data = api('/graphql', {'query': '''query {
+                fork: repository(owner:"Ciciy-l", name:"sub2api") {
+                  id parent { id } defaultBranchRef { name }
+                  ref(qualifiedName:"refs/heads/main") { target { oid } }
+                }
+                source: repository(owner:"Wei-Shaw", name:"sub2api") {
+                  id ref(qualifiedName:"refs/heads/main") { target { oid } }
+                }
+              }'''})['data']
+              f, s = data['fork'], data['source']
+              require(f['id'] == FORK_ID and f['defaultBranchRef']['name'] == 'main' and
+                      f['parent']['id'] == s['id'] == SOURCE_ID, 'Unexpected fork, upstream or default branch')
+              return oid(f['ref']['target']['oid']), oid(s['ref']['target']['oid'])
+
+
+          @cache
+          def commit(repo, sha):
+              result = api(repo + '/git/commits/' + oid(sha))
+              require(result['sha'] == sha, 'Unexpected commit')
+              return result
+
+
+          def baseline(head):
+              # Follow first parents across workflow-only maintenance. Fail closed if the marker is lost.
+              for _ in range(40):
+                  if head == INITIAL:
+                      return INITIAL
+                  c = commit(FORK, head)
+                  last = c['message'].rstrip().splitlines()[-1:]
+                  if last and last[0].startswith(TRAILER):
+                      return oid(last[0][len(TRAILER):])
+                  head = oid(c['parents'][0]['sha'])
+              raise SystemExit('No recent sync marker on main')
+
+
+          @cache
+          def entries(repo, sha):
+              tree = api(repo + '/git/trees/' + oid(sha))
+              require(tree['sha'] == sha and not tree['truncated'], 'Incomplete tree')
+              items = {e['path']: (e['mode'], e['type'], oid(e['sha'])) for e in tree['tree']}
+              require(len(items) == len(tree['tree']), 'Duplicate tree entry')
+              return items
+
+
+          def split(repo, root):
+              # Subtree IDs include the exact paths, bytes and modes of every descendant.
+              files = entries(repo, root).copy()
+              dot = files.pop('.github', None)
+              require(not dot or dot[:2] == ('040000', 'tree'), 'Non-directory .github')
+              meta = entries(repo, dot[2]).copy() if dot else {}
+              flows = meta.pop('workflows', None)
+              require(not flows or flows[:2] == ('040000', 'tree'), 'Non-directory .github/workflows')
+              return (files, meta), flows
+
+
+          def create_tree(items):
+              rows = [dict(path=k, mode=m, type=t, sha=s) for k, (m, t, s) in items.items()]
+              return oid(api(FORK + '/git/trees', {'tree': rows})['sha'])
+
+
+          def check_history(previous, upstream):
+              if previous == upstream:
+                  return
+              diff = api(f'{SOURCE}/compare/{previous}...{upstream}?per_page=1')
+              require(diff['status'] == 'ahead' and diff['behind_by'] == 0 and
+                      diff['merge_base_commit']['sha'] == previous, 'Upstream was rewritten or moved backwards')
+
+
+          def advance(head, new):
+              # Atomic old-value check in addition to a normal fast-forward. No tags or other refs.
+              query = '''mutation Mirror($input:UpdateRefsInput!) {
+                updateRefs(input:$input) {clientMutationId}
+              }'''
+              change = dict(name=MAIN, beforeOid=head, afterOid=new, force=False)
+              request = dict(repositoryId=FORK_ID, refUpdates=[change], clientMutationId=new)
+              answer = api('/graphql', {'query': query, 'variables': {'input': request}})
+              require(answer['data']['updateRefs']['clientMutationId'] == new, 'Unexpected update result')
+
+
+          def sync():
+              head, upstream = tips()
+              require(head == os.environ['GITHUB_SHA'], 'main moved since this run started')
+              previous = baseline(head)
+              print(f'Fork {head} / previous source {previous} / official {upstream}')
+              check_history(previous, upstream)
+              root = commit(FORK, head)['tree']['sha']
+              current, workflows = split(FORK, root)
+              require(workflows is not None, 'Fork workflows are missing')
+              old, _ = split(SOURCE, commit(SOURCE, previous)['tree']['sha'])
+              require(current == old, 'Fork main has independent changes outside .github/workflows')
+              target, _ = split(SOURCE, commit(SOURCE, upstream)['tree']['sha'])
+              manual = os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+              if current == target and not manual:
+                  require(tips() == (head, upstream), 'A branch changed during verification')
+                  print('Already aligned outside .github/workflows. No commit.')
+                  return
+
+              # Reuse official object IDs, including modes, without copying the workflow tree.
+              files, meta = target
+              dot = create_tree({**meta, 'workflows': workflows})
+              tree = create_tree({**files, '.github': ('040000', 'tree', dot)})
+              require(split(FORK, tree) == (target, workflows), 'Candidate tree verification failed')
+              if current == target:
+                  # A manual check also exercises Contents write by recreating identical tree IDs.
+                  require(tree == root and tips() == (head, upstream), 'Unexpected tree or ref change')
+                  print(f'Verified existing tree {tree} with fork workflows {workflows[2]}. No commit.')
+                  return
+
+              # One fork parent only. Never import an upstream workflow commit into fork history.
+              message = f'Sync official main {upstream[:12]} [skip ci]\n\n{TRAILER}{upstream}'
+              new = api(FORK + '/git/commits', dict(message=message, tree=tree, parents=[head]))
+              require(new['tree']['sha'] == tree and [p['sha'] for p in new['parents']] == [head],
+                      'Unexpected commit tree or parent')
+              require(tips() == (head, upstream), 'A branch changed before the update')
+              updated = oid(new['sha'])
+              advance(head, updated)
+              require(tips() == (updated, upstream), 'A branch changed after the update. Check both tips.')
+              print(f'Updated {head} -> {updated} from {upstream}. Preserved workflows {workflows[2]}.')
+
+
+          sync()
+          PY

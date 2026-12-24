@@ -26,11 +26,15 @@ import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 let locale: 'en' | 'zh' = 'en'
 const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
+    'usage.upstreamAttempts': enDashboard.usage.upstreamAttempts,
+    'usage.finalUpstreamBytes': enDashboard.usage.finalUpstreamBytes,
     'usage.requestBodyBytes': enDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
   },
   zh: {
+    'usage.upstreamAttempts': zhDashboard.usage.upstreamAttempts,
+    'usage.finalUpstreamBytes': zhDashboard.usage.finalUpstreamBytes,
     'usage.requestBodyBytes': zhDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
@@ -191,6 +195,42 @@ describe('admin UsageTable tooltip', () => {
         expect(tip.text().split(label)).toHaveLength(2)
         expect(tip.get('.tabular-nums.text-primary-200').element.parentElement?.textContent).toBe(label + '159 B')
         wrapper.unmount()
+      }
+    } finally {
+      locale = previous
+    }
+  })
+
+  it.each(['zh', 'en'] as const)('limits observed requests to the selected audience, including images (%s)', async (language) => {
+    const previous = locale
+    locale = language
+    try {
+      const labels = (language === 'zh' ? zhDashboard : enDashboard).usage
+      for (const image of [false, true]) {
+        for (const admin of [false, true]) {
+          const row = { ...baseImageRow, image_count: image ? 2 : 0, billing_mode: image ? 'image' : 'token',
+            request_body_bytes: 153, upstream_attempts: 3, upstream_request_body_bytes: 0 }
+          const wrapper = mount(UsageTable, {
+            props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }], showUpstreamMetrics: admin },
+            global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+          })
+          await wrapper.get('button.group.relative').trigger('click')
+          const values = wrapper.get('[data-testid="request-metrics"]').text()
+          expect(values).toContain(labels.requestBodyBytes + '153 B')
+          if (admin) {
+            expect(values).toContain(labels.upstreamAttempts + '3')
+            expect(values).toContain(labels.finalUpstreamBytes + '0 B')
+          } else {
+            expect(values).not.toContain(labels.upstreamAttempts)
+            expect(values).not.toContain(labels.finalUpstreamBytes)
+          }
+          await wrapper.get('button.group.relative').trigger('blur')
+          await wrapper.setProps({ data: [{ ...row, request_body_bytes: null, upstream_attempts: 0, upstream_request_body_bytes: null }] })
+          if (image) expect(wrapper.find('button.group.relative').exists()).toBe(false)
+          else await wrapper.get('button.group.relative').trigger('focus')
+          expect(wrapper.find('[data-testid="request-metrics"]').exists()).toBe(false)
+          wrapper.unmount()
+        }
       }
     } finally {
       locale = previous

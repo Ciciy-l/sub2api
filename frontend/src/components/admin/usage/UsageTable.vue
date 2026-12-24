@@ -160,6 +160,7 @@
         </template>
 
         <template #cell-tokens="{ row }">
+          <div class="flex items-center gap-1.5">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
           <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
             <svg class="h-4 w-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -169,8 +170,7 @@
             <span class="text-gray-400">({{ formatImageBillingSize(row, t) }})</span>
           </div>
           <!-- Token 请求 -->
-          <div v-else class="flex items-center gap-1.5">
-            <div class="space-y-1 text-sm">
+            <div v-else class="space-y-1 text-sm">
               <div class="flex items-center gap-2">
                 <div class="inline-flex items-center gap-1">
                   <Icon name="arrowDown" size="sm" class="h-3.5 w-3.5 text-emerald-500" />
@@ -210,6 +210,7 @@
             </div>
             <!-- Token Detail Tooltip -->
             <button
+              v-if="!isImageUsage(row) || metricsFor(row).length"
               type="button"
               class="group relative inline-flex min-h-7 min-w-7 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-primary-500"
               :aria-label="t('usage.tokenDetails')"
@@ -430,9 +431,11 @@
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
-            <div v-if="tokenTooltipData && tokenTooltipData.request_body_bytes != null" class="flex items-center justify-between gap-4 border-t border-gray-700 pt-1.5">
-              <span class="text-gray-300">{{ t('usage.requestBodyBytes') }}</span>
-              <span class="font-medium tabular-nums text-primary-200">{{ formatBodyBytes(tokenTooltipData?.request_body_bytes) }}</span>
+            <div v-if="metrics.length" class="space-y-1.5 border-t border-gray-700 pt-1.5" data-testid="request-metrics">
+              <div v-for="item in metrics" :key="item.label" class="flex items-center justify-between gap-4">
+                <span class="text-gray-300">{{ item.label }}</span>
+                <span class="font-medium tabular-nums text-primary-200">{{ item.value }}</span>
+              </div>
             </div>
             <CacheReadRatio v-if="tokenTooltipData" :row="tokenTooltipData" variant="detail" />
           </div>
@@ -653,6 +656,7 @@ interface Props {
   defaultSortOrder?: 'asc' | 'desc'
   showAccountBilling?: boolean
   showUpstreamEndpoint?: boolean
+  showUpstreamMetrics?: boolean
   /** 嵌入统一卡片内使用：去掉自身卡片外观 */
   flat?: boolean
 }
@@ -664,6 +668,7 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   showAccountBilling: true,
   showUpstreamEndpoint: true,
+  showUpstreamMetrics: false,
   flat: false
 })
 const emit = defineEmits<{
@@ -781,6 +786,22 @@ const formatBodyBytes = (bytes?: number | null) => {
 }
 
 const tokenTooltipVisible = ref(false)
+function metricsFor(row: AdminUsageLog) {
+  const items: { label: string; value: string }[] = []
+  const addBytes = (label: string, n?: number | null) => {
+    if (n != null && Number.isSafeInteger(n) && n >= 0) items.push({ label: t(label), value: formatBodyBytes(n) })
+  }
+  addBytes('usage.requestBodyBytes', row.request_body_bytes)
+  if (props.showUpstreamMetrics) {
+    const attempts = row.upstream_attempts
+    if (attempts != null && Number.isSafeInteger(attempts) && attempts > 0) {
+      items.push({ label: t('usage.upstreamAttempts'), value: String(attempts) })
+    }
+    addBytes('usage.finalUpstreamBytes', row.upstream_request_body_bytes)
+  }
+  return items
+}
+const metrics = computed(() => tokenTooltipData.value ? metricsFor(tokenTooltipData.value) : [])
 const tokenTooltipPosition = ref({ x: 0, y: 0 })
 const tokenTooltipEl = ref<HTMLElement | null>(null)
 const tokenTooltipData = ref<AdminUsageLog | null>(null)

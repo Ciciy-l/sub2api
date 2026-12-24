@@ -88,9 +88,15 @@ func newStore(db *sql.DB, days int) *store {
 	return &store{db: db, days: days, queue: make(chan sample, queueCapacity), wake: make(chan struct{}, 1)}
 }
 
+// Absent enables the release defaults. Explicit 0 or invalid values fail closed.
+func collect(name string) bool {
+	value, present := os.LookupEnv(name)
+	return !present || value == "1"
+}
+
 func Start(dsn string) func() {
 	noop := func() {}
-	opt := hooks.Options{Body: os.Getenv("LEYIA_REQUEST_METRICS") == "1", Attempts: os.Getenv("LEYIA_UPSTREAM_ATTEMPTS") == "1", UpstreamBytes: os.Getenv("LEYIA_UPSTREAM_BYTES") == "1"}
+	opt := hooks.Options{Body: collect("LEYIA_REQUEST_METRICS"), Attempts: collect("LEYIA_UPSTREAM_ATTEMPTS"), UpstreamBytes: collect("LEYIA_UPSTREAM_BYTES")}
 	if !opt.Enabled() && os.Getenv("LEYIA_CLEANUP_ONLY") != "1" {
 		return noop
 	}

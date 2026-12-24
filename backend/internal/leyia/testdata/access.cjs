@@ -33,7 +33,7 @@ async function verify() {
     for (const field of ["upstream_attempts", "upstream_request_body_bytes"])
       assert.ok(!Object.hasOwn(row, field));
   };
-  const enabled = mode === "100";
+  const enabled = mode.startsWith("1");
   const page = await api("/usage?page=1&page_size=100", owner);
   check(
     page.items.find((r) => r.id === id),

@@ -350,6 +350,8 @@ export default {
     byInput: '按输入 Tokens',
     advancedFilters: '高级筛选',
     analytics: '用量分析',
+    upstreamAttempts: '上游尝试次数',
+    finalUpstreamBytes: '最终上游请求体大小',
     requestBodyBytes: '请求体大小',
     tokenDetails: 'Token 明细',
     cacheTtlOverriddenHint: '缓存 TTL Override 已启用',

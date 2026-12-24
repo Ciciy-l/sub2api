@@ -345,6 +345,8 @@ export default {
     byInput: 'By input tokens',
     advancedFilters: 'Advanced filters',
     analytics: 'Analytics',
+    upstreamAttempts: 'Upstream attempts',
+    finalUpstreamBytes: 'Final upstream body size',
     requestBodyBytes: 'Request body size',
     tokenDetails: 'Token Breakdown',
     cacheTtlOverriddenHint: 'Cache TTL Override enabled',

@@ -124,6 +124,7 @@
 
         <div v-show="activeTab === 'usage'" class="overflow-hidden rounded-b-2xl">
           <UsageTable
+            show-upstream-metrics
             flat
             :data="usageLogs"
             :loading="loading"

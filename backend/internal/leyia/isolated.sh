@@ -26,21 +26,25 @@ check store '^(TestMetricsPostgres|TestRetentionPressure)$'
 check repo '^(TestLeyiaAdapterPostgres|TestReviewDroppedAck)$'
 cp internal/leyia/testdata/* "$d/"
 cd "$d"
-export MASKS='111 100 000'
+export MASKS='111 001 010 011 101 110 100 000'
 python3 -I seed.py >seed.sql
 docker exec "$net-pg" createdb -U postgres bench
 docker run --rm -d --name "$net-cache" --network "$net" --network-alias cache redis:7-alpine >/dev/null
 docker run --rm -d --name "$net-mock" --network "$net" --network-alias mock -v "$d/cases.json:/cases.json:ro" -v "$d/upstream.cjs:/server.cjs:ro" node:24-alpine node /server.cjs >/dev/null
 sql(){ docker exec -i "$net-pg" psql -XAtq -v ON_ERROR_STOP=1 -U postgres bench "$@"; }
 launch(){
+ local flags=(-e LEYIA_DISPOSABLE_TEST=1)
+ if [[ $1 != default ]]; then
+   flags=(-e LEYIA_REQUEST_METRICS="$1" -e LEYIA_UPSTREAM_ATTEMPTS="$2" -e LEYIA_UPSTREAM_BYTES="$3")
+ fi
  docker run -d --rm --name "$net-app" --network "$net" --network-alias app -v "$d/app:/app/sub2api:ro" -v "$root/resources:/app/resources:ro" -w /app -e AUTO_SETUP=true \
-   -e LEYIA_REQUEST_METRICS="$1" -e LEYIA_UPSTREAM_ATTEMPTS="$2" -e LEYIA_UPSTREAM_BYTES="$3" \
+   "${flags[@]}" \
    -e DATABASE_HOST=leyia-pilot-pg -e DATABASE_USER=postgres -e DATABASE_DBNAME=bench -e REDIS_HOST=cache \
    -e SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP=true -e SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS=true -e SECURITY_URL_ALLOWLIST_ENABLED=false \
    alpine:3.21 ./sub2api >/dev/null
  for i in {1..45}; do if docker exec "$net-app" wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1; then return;fi;sleep 1;done;return 1
 }
-launch 0 0 0
+launch default
 docker stop -t 10 "$net-app" >/dev/null
 sql <seed.sql
 python3 -I access.py init | sql
@@ -50,7 +54,7 @@ probe(){
 docker cp access.cjs "$net-mock:/access.cjs"
 old=0
 for combo in $MASKS;do
- launch "${combo:0:1}" "${combo:1:1}" "${combo:2:1}" >/dev/null
+ if [[ $combo == 111 ]]; then launch default; else launch "${combo:0:1}" "${combo:1:1}" "${combo:2:1}" >/dev/null; fi
  base=$(sql -c 'select coalesce(max(id),0) from usage_logs'); bal=$(sql -c 'select balance from users where id=1')
  docker exec -i "$net-mock" node - "$combo" 8 <matrix.cjs >"$combo.requests"
  # Wait for asynchronous usage and extension writes, then drain the process
@@ -60,14 +64,14 @@ for combo in $MASKS;do
    if [[ $rows == 90 ]]; then break; fi
    sleep .2
  done
- if [[ $combo == 100 ]]; then
+ if [[ $combo == 100 || $combo == 111 ]]; then
    for i in {1..60}; do
      known=$(sql -c "select max(usage_log_id) from leyia.request_metrics where usage_log_id>$base")
      if [[ -n $known ]]; then break; fi
      sleep .1
    done
    size=$(sql -c "select request_body_bytes from leyia.request_metrics where usage_log_id=$known")
-   probe 100
+   probe "$combo"
  elif [[ $combo == 000 ]]; then
    old=$(sql -c 'select max(id) from usage_logs')
    probe 000
@@ -81,5 +85,5 @@ for combo in $MASKS;do
  python3 -I verify.py "$combo"
 done
 # With collection restored, historical samples return but unmeasured rows stay empty.
-launch 1 0 0
-probe 100
+launch 1 1 1
+probe 111

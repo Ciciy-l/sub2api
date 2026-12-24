@@ -23,7 +23,7 @@ while IFS= read -r path; do
  .github/workflows/backend-ci.yml|backend/cmd/server/VERSION|deploy/compose.leyia.yml|docs/leyia-4.md)
    echo "Review release metadata separately: $path"; continue ;;
  backend/internal/leyia/*|backend/internal/*/leyia_*.go|backend/cmd/server/leyia_usage.go) ;;
- backend/cmd/server/main.go|frontend/src/components/admin/usage/__tests__/UsageTable.spec.ts) ;;
+ backend/cmd/server/main.go|frontend/src/components/admin/usage/__tests__/UsageTable.spec.ts|frontend/src/components/admin/usage/UsageTable.vue|frontend/src/views/admin/UsageView.vue|frontend/src/types/index.ts) ;;
  backend/internal/handler/admin/scoped_admin_usage_response.go|backend/internal/handler/usage_handler.go|backend/internal/handler/openai_gateway_handler.go|backend/internal/pkg/httputil/body.go|backend/internal/repository/http_upstream.go|backend/internal/repository/usage_log_repo_insert.go|backend/internal/service/gateway_service.go|backend/internal/service/gateway_usage_billing.go|backend/internal/service/gemini_messages_compat_service.go|backend/internal/service/openai_plugin_transport.go|backend/internal/service/openai_ws_forwarder_v2.go|frontend/src/i18n/locales/??/dashboard.ts) ;;
  *) grep -Fxq "$path" "$d/ui" || { echo "Unexpected file $path"; exit 1; };; esac
  product+=("$path")

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strconv"
+
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +27,9 @@ var addAttempts string
 //go:embed 003.sql
 var addUpstream string
 
+//go:embed 004.sql
+var addSettings string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -36,7 +39,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(721930224); CREATE SCHEMA IF NOT EXISTS leyia; CREATE TABLE IF NOT EXISTS leyia.migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz DEFAULT now())"); err != nil {
 		return err
 	}
-	for i, script := range []string{migration, addAttempts, addUpstream} {
+	for i, script := range []string{migration, addAttempts, addUpstream, addSettings} {
 		version := i + 1
 		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
 		var got string
@@ -74,6 +77,9 @@ const (
 )
 
 type store struct {
+	managed bool
+	policy  atomic.Pointer[Settings]
+	changed chan struct{}
 	counters
 	wake                            chan struct{}
 	admission                       sync.RWMutex // A writer only takes this lock when stopping.
@@ -85,7 +91,7 @@ type store struct {
 }
 
 func newStore(db *sql.DB, days int) *store {
-	return &store{db: db, days: days, queue: make(chan sample, queueCapacity), wake: make(chan struct{}, 1)}
+	return &store{db: db, changed: make(chan struct{}, 1), days: days, queue: make(chan sample, queueCapacity), wake: make(chan struct{}, 1)}
 }
 
 // Absent enables the release defaults. Explicit 0 or invalid values fail closed.
@@ -96,22 +102,7 @@ func collect(name string) bool {
 
 func Start(dsn string) func() {
 	noop := func() {}
-	opt := hooks.Options{Body: collect("LEYIA_REQUEST_METRICS"), Attempts: collect("LEYIA_UPSTREAM_ATTEMPTS"), UpstreamBytes: collect("LEYIA_UPSTREAM_BYTES")}
-	if !opt.Enabled() && os.Getenv("LEYIA_CLEANUP_ONLY") != "1" {
-		return noop
-	}
-	days := 30
-	if v := os.Getenv("LEYIA_METRICS_DAYS"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 3650 {
-			log.Print("leyia: invalid retention; disabled")
-			return noop
-		}
-		days = n
-	}
-	if os.Getenv("LEYIA_CLEANUP_ONLY") == "1" {
-		return (&store{days: days}).maintain(dsn)
-	}
+	defaults := environment()
 	db, err := sql.Open("postgres", dsn+" connect_timeout=2")
 	if err != nil {
 		return noop
@@ -120,24 +111,46 @@ func Start(dsn string) func() {
 	db.SetMaxIdleConns(2)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	if err = migrate(ctx, db); err != nil {
+	if defaults.CleanupOnly {
+		var exists bool
+		err = db.QueryRowContext(ctx, "SELECT to_regclass('leyia.settings') IS NOT NULL").Scan(&exists)
+		if err != nil || !exists {
+			db.Close()
+			if err == nil && defaults.Days >= 1 && defaults.Days <= 3650 {
+				return (&store{days: defaults.Days}).maintain(dsn)
+			}
+			return noop
+		}
+	} else if err = migrate(ctx, db); err != nil {
 		db.Close()
 		log.Printf("leyia: migration unavailable (%T); disabled", err)
 		return noop
 	}
-	s := newStore(db, days)
-	unregister, ok := hooks.RegisterWith(s, opt)
-	if !ok {
+	s := newStore(db, defaults.Days)
+	s.managed = true
+	m := &controller{store: s, fallback: defaults}
+	if !live.CompareAndSwap(nil, m) {
 		db.Close()
-		log.Print("leyia: adapter already installed")
 		return noop
 	}
+	if _, err = m.refresh(ctx); err != nil {
+		log.Print("leyia: settings unavailable, collection paused")
+	}
+	lifetime, end := context.WithCancel(context.Background())
+	go m.poll(lifetime)
 	stopCleaner := s.maintain(dsn)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { defer close(done); s.run(stop, flushInterval) }()
 	return sync.OnceFunc(func() {
-		unregister()
+		end()
+		live.CompareAndSwap(m, nil)
+		m.mu.Lock()
+		m.closed = true
+		if m.stop != nil {
+			m.stop()
+		}
+		m.mu.Unlock()
 		s.stopAccepting()
 		close(stop)
 		stopCleaner()
@@ -301,7 +314,7 @@ func (s *store) Lookup(parent context.Context, keys []Key) map[Key]hooks.Fields 
 	ctx, cancel := context.WithTimeout(parent, 100*time.Millisecond)
 	defer cancel()
 	s.reads.Add(1)
-	rows, err := s.db.QueryContext(ctx, "SELECT m.usage_log_id,m.user_id,m.request_body_bytes,m.upstream_attempts,m.upstream_request_body_bytes FROM leyia.request_metrics m JOIN unnest($1::bigint[],$2::bigint[]) k(id,owner_id) ON m.usage_log_id=k.id AND m.user_id=k.owner_id WHERE m.created_at>=now()-$3::int*interval '1 day'", pq.Array(ids), pq.Array(users), s.days)
+	rows, err := s.db.QueryContext(ctx, "SELECT m.usage_log_id,m.user_id,m.request_body_bytes,m.upstream_attempts,m.upstream_request_body_bytes FROM leyia.request_metrics m JOIN unnest($1::bigint[],$2::bigint[]) k(id,owner_id) ON m.usage_log_id=k.id AND m.user_id=k.owner_id WHERE m.created_at>=now()-$3::int*interval '1 day'", pq.Array(ids), pq.Array(users), s.retention())
 	if err != nil {
 		s.failed.Add(1)
 		s.readErrors.Add(1)

@@ -79,3 +79,76 @@ func TestLeyiaAdapterPostgres(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs").Scan(&n))
 	require.Equal(t, 6, n)
 }
+
+func TestLeyiaControls(t *testing.T) {
+	if os.Getenv("LEYIA_DISPOSABLE_TEST") != "1" {
+		t.Skip("private disposable DB only")
+	}
+	const dsn = "host=leyia-pilot-pg user=postgres dbname=leyia_controls sslmode=disable"
+	db, err := sql.Open("postgres", dsn)
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+	require.NoError(t, ApplyMigrations(ctx, db))
+	snapshot := func() string {
+		var data string
+		require.NoError(t, db.QueryRow(`SELECT jsonb_build_array(
+   (SELECT jsonb_agg(to_jsonb(s) ORDER BY key) FROM public.settings s),
+   (SELECT jsonb_agg(to_jsonb(c) ORDER BY table_name,ordinal_position) FROM information_schema.columns c WHERE table_schema='public'),
+   (SELECT jsonb_agg(indexdef ORDER BY indexname) FROM pg_indexes WHERE schemaname='public'))::text`).Scan(&data))
+		return data
+	}
+	before := snapshot()
+	for _, env := range []string{"LEYIA_REQUEST_METRICS", "LEYIA_UPSTREAM_ATTEMPTS", "LEYIA_UPSTREAM_BYTES", "LEYIA_CLEANUP_ONLY"} {
+		t.Setenv(env, "0")
+	}
+	stop := leyia.Start(dsn)
+	defer stop()
+	require.False(t, hooks.Enabled())
+	v, err := leyia.ReadSettings(ctx)
+	require.NoError(t, err)
+	require.Zero(t, v.Revision)
+	next := leyia.Config{Body: true, Days: 45}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { _, e := leyia.SaveSettings(ctx, 0, next); results <- e }()
+	}
+	a, b := <-results, <-results
+	require.True(t, (a == nil && b == leyia.ErrConflict) || (b == nil && a == leyia.ErrConflict))
+	require.True(t, hooks.BodyEnabled())
+	for _, day := range []int{0, 3651} {
+		_, err = leyia.SaveSettings(ctx, 1, leyia.Config{Days: day})
+		require.ErrorIs(t, err, leyia.ErrInvalid)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = leyia.SaveSettings(cancelled, 1, leyia.Config{Days: 1})
+	require.Error(t, err)
+	require.True(t, hooks.BodyEnabled())
+	// A second connection simulates a committed update from another instance.
+	_, err = db.Exec(`UPDATE leyia.settings SET revision=2,value=jsonb_set(value,'{body}','false') WHERE name='usage'`)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return !hooks.Enabled() }, 5*time.Second, 50*time.Millisecond)
+	stop()
+	t.Setenv("LEYIA_REQUEST_METRICS", "1")
+	stop = leyia.Start(dsn)
+	defer stop()
+	require.False(t, hooks.Enabled())
+	v, err = leyia.ReadSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 45, v.Days)
+	require.EqualValues(t, 2, v.Revision)
+	_, err = leyia.SaveSettings(ctx, 2, next)
+	require.NoError(t, err)
+	require.True(t, hooks.BodyEnabled())
+	stop()
+	t.Setenv("LEYIA_CLEANUP_ONLY", "1")
+	stop = leyia.Start(dsn)
+	defer stop()
+	require.False(t, hooks.Enabled())
+	_, err = leyia.SaveSettings(ctx, 3, next)
+	require.ErrorIs(t, err, leyia.ErrReadOnly)
+	stop()
+	require.True(t, before == snapshot(), "official settings, columns or indexes changed")
+	t.Log("isolated settings: initially disabled, CAS, failed save, peer refresh, restart, cleanup-only, official settings/columns/indexes unchanged")
+}

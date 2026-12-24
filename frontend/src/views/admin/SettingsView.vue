@@ -44,6 +44,8 @@
           </nav>
         </div>
 
+        <LeyiaSettings v-if="activeTab === 'leyia'" />
+
         <!-- Tab: Security — Admin API Key -->
         <div v-show="activeTab === 'security'" class="space-y-6">
           <AdminAccessKeysSettings />
@@ -8868,7 +8870,7 @@
         </div>
 
         <!-- Save dock — sticky so long tabs never require scrolling to the end -->
-        <div v-show="activeTab !== 'backup'" class="settings-save-dock">
+        <div v-show="activeTab !== 'backup' && activeTab !== 'leyia'" class="settings-save-dock">
           <button
             type="submit"
             :disabled="saving || loadFailed"
@@ -9059,7 +9061,10 @@ const paymentMethodsHref = computed(() =>
     : "https://github.com/Wei-Shaw/sub2api/blob/main/docs/PAYMENT.md#supported-payment-methods",
 );
 
+import LeyiaSettings from "@/components/admin/settings/LeyiaSettings.vue";
+
 type SettingsTab =
+  | "leyia"
   | "general"
   | "agreement"
   | "features"
@@ -9073,6 +9078,7 @@ const activeTab = ref<SettingsTab>("general");
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
   { key: "agreement" as SettingsTab, icon: "document" as const },
+  { key: "leyia" as SettingsTab, icon: "bolt" as const },
   { key: "features" as SettingsTab, icon: "bolt" as const },
   { key: "security" as SettingsTab, icon: "shield" as const },
   { key: "users" as SettingsTab, icon: "user" as const },
@@ -11304,6 +11310,7 @@ const siteBillingModeHint = computed(() =>
 );
 
 async function saveSettings() {
+  if (activeTab.value === "leyia") return;
   saving.value = true;
   try {
     const normalizedTableDefaultPageSize = Math.floor(

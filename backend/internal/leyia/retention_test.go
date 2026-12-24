@@ -25,8 +25,6 @@ func TestRetentionPressure(t *testing.T) {
 	for _, key := range []string{"LEYIA_REQUEST_METRICS", "LEYIA_UPSTREAM_ATTEMPTS", "LEYIA_UPSTREAM_BYTES", "LEYIA_CLEANUP_ONLY"} {
 		t.Setenv(key, "0")
 	}
-	Start(dsn)()
-	require.False(t, hooks.Enabled())
 	t.Setenv("LEYIA_CLEANUP_ONLY", "1")
 	absent := Start(dsn)
 	time.Sleep(100 * time.Millisecond)

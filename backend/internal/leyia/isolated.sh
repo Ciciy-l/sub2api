@@ -20,10 +20,10 @@ cleanup(){
 trap cleanup EXIT
 docker run -d --network "$net" --name "$net-pg" --network-alias leyia-pilot-pg -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql/data postgres:16-alpine >/dev/null
 for i in {1..60}; do if docker exec "$net-pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null;then break;fi;sleep .5;done
-for database in leyia_test leyia_review leyia_adapter leyia_ack;do docker exec "$net-pg" createdb -U postgres "$database";done
+for database in leyia_test leyia_review leyia_adapter leyia_ack leyia_controls;do docker exec "$net-pg" createdb -U postgres "$database";done
 check(){ docker run --rm --network "$net" -v "$d/$1:/test:ro" -e LEYIA_DISPOSABLE_TEST=1 alpine:3.21 /test -test.timeout 90s -test.run "$2" -test.v; }
 check store '^(TestMetricsPostgres|TestRetentionPressure)$'
-check repo '^(TestLeyiaAdapterPostgres|TestReviewDroppedAck)$'
+check repo '^(TestLeyiaAdapterPostgres|TestReviewDroppedAck|TestLeyiaControls)$'
 cp internal/leyia/testdata/* "$d/"
 cd "$d"
 export MASKS='111 001 010 011 101 110 100 000'

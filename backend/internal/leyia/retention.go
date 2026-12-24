@@ -54,6 +54,19 @@ func (s *store) step(parent context.Context, db *sql.DB, c *sweep) (bool, error)
 		s.contended.Add(1)
 		return false, nil
 	}
+	if s.managed {
+		v := s.policy.Load()
+		if v == nil || (!v.CleanupOnly && !v.options().Enabled()) {
+			return false, nil
+		}
+		var revision int64
+		if err = tx.QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM leyia.settings WHERE name='usage'),0)").Scan(&revision); err != nil {
+			return false, err
+		}
+		if revision != v.Revision {
+			return false, nil
+		}
+	}
 	upper := c.through
 	if upper == 0 {
 		if err = tx.QueryRowContext(ctx, "SELECT coalesce(max(usage_log_id),0) FROM leyia.request_metrics").Scan(&upper); err != nil {
@@ -61,7 +74,7 @@ func (s *store) step(parent context.Context, db *sql.DB, c *sweep) (bool, error)
 		}
 	}
 	var next, aged, orphans int64
-	if err = tx.QueryRowContext(ctx, deleteSQL, s.days, c.after, upper, chunk).Scan(&next, &aged, &orphans); err != nil {
+	if err = tx.QueryRowContext(ctx, deleteSQL, s.retention(), c.after, upper, chunk).Scan(&next, &aged, &orphans); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -111,6 +124,14 @@ func (s *store) maintain(dsn string) func() {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			case <-s.changed:
+			}
+			if s.managed {
+				v := s.policy.Load()
+				if v == nil || (!v.CleanupOnly && !v.options().Enabled()) {
+					timer.Reset(30 * time.Second)
+					continue
+				}
 			}
 			// Limit burst time even under sustained backlog. Preserve partial cursor.
 			more := true
@@ -155,7 +176,7 @@ func (s *store) measureLag(parent context.Context, db *sql.DB) {
 	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
 	defer cancel()
 	var lag int64
-	if err := db.QueryRowContext(ctx, `SELECT greatest(0,extract(epoch FROM now()-min(created_at)-$1::int*interval '1 day'))::bigint FROM leyia.request_metrics`, s.days).Scan(&lag); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT greatest(0,extract(epoch FROM now()-min(created_at)-$1::int*interval '1 day'))::bigint FROM leyia.request_metrics`, s.retention()).Scan(&lag); err != nil {
 		s.lag.Store(-1)
 		if ctx.Err() == context.DeadlineExceeded {
 			s.cleanupTimeouts.Add(1)

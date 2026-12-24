@@ -12,6 +12,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/hooks"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -121,6 +122,7 @@ type usageLogBestEffortRequest struct {
 }
 
 type usageLogInsertPrepared struct {
+	observation    *usageObservation
 	createdAt      time.Time
 	requestID      string
 	rateMultiplier float64
@@ -199,6 +201,7 @@ func (r *usageLogRepository) CreateBestEffort(ctx context.Context, log *service.
 		}
 	}
 
+	req.prepared.observation = newObservation(ctx, log)
 	// 队列满时阻塞等待而非立即丢弃：批处理器持续排空队列，短暂等待即可入队。
 	// 立即丢弃会造成“已扣费但无 usage_log”的永久数据缺口（issue #3656）；
 	// 阻塞上限由调用方 ctx 期限约束，超时后由上层同步兜底。
@@ -316,6 +319,9 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 		}
 	}
 	log.RateMultiplier = prepared.rateMultiplier
+	if dbent.TxFromContext(ctx) == nil && prepared.requestID != "" {
+		hooks.Inserted(hooks.Key{ID: log.ID, User: log.UserID}, hooks.SnapshotFrom(ctx))
+	}
 	return true, nil
 }
 
@@ -337,6 +343,7 @@ func (r *usageLogRepository) createBatched(ctx context.Context, log *service.Usa
 
 	// 队列满时阻塞等待而非立即报错：本路径是 best-effort 丢弃后的最后兜底，
 	// 立即失败会让日志永久丢失；阻塞上限由调用方 ctx 期限约束。
+	req.prepared.observation = newObservation(ctx, log)
 	select {
 	case r.createBatchCh <- req:
 	case <-ctx.Done():
@@ -557,6 +564,9 @@ func (r *usageLogRepository) flushCreateBatch(db *sql.DB, batch []usageLogCreate
 
 	for _, req := range fallback {
 		fallbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if obs := req.prepared.observation; obs != nil {
+			fallbackCtx = hooks.WithSnapshot(fallbackCtx, obs.snapshot)
+		}
 		inserted, err := r.createSingle(fallbackCtx, db, req.log)
 		cancel()
 		completeUsageLogCreateRequest(req, usageLogCreateResult{inserted: inserted, err: err})
@@ -610,7 +620,7 @@ func (r *usageLogRepository) flushBestEffortBatch(db *sql.DB, batch []usageLogBe
 	defer cancel()
 
 	query, args := buildUsageLogBestEffortInsertQuery(preparedList)
-	if _, err := db.ExecContext(ctx, query, args...); err != nil {
+	if err := insertObserved(ctx, db, query, args, preparedList); err != nil {
 		logger.LegacyPrintf("repository.usage_log", "best-effort batch insert failed: %v", err)
 		for _, group := range groupOrder {
 			singleErr := execUsageLogInsertNoResult(ctx, db, group.prepared)
@@ -673,6 +683,9 @@ func (r *usageLogRepository) batchInsertUsageLogs(db *sql.DB, keys []string, pre
 	for _, row := range rows {
 		key := usageLogBatchKey(row.RequestID, row.APIKeyID)
 		insertedMap[key] = row.Inserted
+		if row.Inserted {
+			preparedByKey[key].observation.inserted(row.ID)
+		}
 		stateMap[key] = usageLogBatchState{
 			ID:        row.ID,
 			CreatedAt: row.CreatedAt,
@@ -1188,7 +1201,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 }
 
 func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared usageLogInsertPrepared) error {
-	_, err := sqlq.ExecContext(ctx, `
+	query := `
 		INSERT INTO usage_logs (
 			user_id,
 			api_key_id,
@@ -1263,8 +1276,8 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
-	`, prepared.args...)
-	return err
+	`
+	return insertObserved(ctx, sqlq, query, prepared.args, []usageLogInsertPrepared{prepared})
 }
 
 func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {

@@ -39,7 +39,7 @@ func TestMetricsPostgres(t *testing.T) {
 	}
 	db, err := sql.Open("postgres", "host=leyia-pilot-pg user=postgres dbname=leyia_test sslmode=disable")
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { require.NoError(t, db.Close()) }()
 	ctx := context.Background()
 	exec := func(q string) { _, err := db.Exec(q); require.NoError(t, err) }
 	exec("CREATE TABLE public.usage_logs(id bigserial primary key,user_id bigint,request_id text,api_key_id bigint,unique(request_id,api_key_id))")
@@ -161,7 +161,7 @@ func TestMetricsPostgres(t *testing.T) {
 func TestQueueCoalescedWakeAndTail(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { mock.ExpectClose(); require.NoError(t, db.Close()) }()
 	s := newStore(db, 30)
 	for _, n := range []int64{batchSize, batchSize, batchSize, 17} {
 		mock.ExpectExec("INSERT INTO leyia.request_metrics").WillReturnResult(sqlmock.NewResult(0, n))
@@ -189,7 +189,7 @@ func TestQueueCoalescedWakeAndTail(t *testing.T) {
 func TestQueueSparseTick(t *testing.T) {
 	db, m, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { m.ExpectClose(); require.NoError(t, db.Close()) }()
 	s := newStore(db, 30)
 	m.ExpectExec("INSERT INTO leyia.request_metrics").WillReturnResult(sqlmock.NewResult(0, 1))
 	s.TryRecord(Key{ID: 42, User: 7}, hooks.Snapshot{HasBody: true})

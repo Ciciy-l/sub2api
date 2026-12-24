@@ -19,7 +19,7 @@ func TestRetentionPressure(t *testing.T) {
 	ctx := context.Background()
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { require.NoError(t, db.Close()) }()
 	run := func(q string) { _, e := db.Exec(q); require.NoError(t, e) }
 	count := func(q string) int64 { var n int64; require.NoError(t, db.QueryRow(q).Scan(&n)); return n }
 	for _, key := range []string{"LEYIA_REQUEST_METRICS", "LEYIA_UPSTREAM_ATTEMPTS", "LEYIA_UPSTREAM_BYTES", "LEYIA_CLEANUP_ONLY"} {

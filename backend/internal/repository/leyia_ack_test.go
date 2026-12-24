@@ -84,7 +84,7 @@ func TestReviewDroppedAck(t *testing.T) {
 	const dsn = "host=leyia-pilot-pg user=postgres dbname=leyia_ack sslmode=disable"
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { require.NoError(t, db.Close()) }()
 	ctx := context.Background()
 	require.NoError(t, ApplyMigrations(ctx, db))
 	_, err = db.Exec("INSERT INTO users(id,email,password_hash) VALUES(41,'ack@leyia.invalid','!'); INSERT INTO accounts(id,name,platform,type,schedulable) VALUES(45,'local','openai','apikey',false);INSERT INTO api_keys(id,user_id,key,name) VALUES(43,41,'fake-a','local')")

@@ -21,7 +21,7 @@ func (s observedRows) Lookup(context.Context, []hooks.Key) map[hooks.Key]hooks.F
 func TestLeyiaFallback(t *testing.T) {
 	db, m, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { m.ExpectClose(); require.NoError(t, db.Close()) }()
 	samples := observedRows{}
 	stop, ok := hooks.Register(samples)
 	require.True(t, ok)
@@ -46,7 +46,7 @@ func TestLeyiaFallback(t *testing.T) {
 func TestLeyiaReturningAndExec(t *testing.T) {
 	db, m, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { m.ExpectClose(); require.NoError(t, db.Close()) }()
 	ctx := context.Background()
 	samples := observedRows{}
 	stop, ok := hooks.Register(samples)

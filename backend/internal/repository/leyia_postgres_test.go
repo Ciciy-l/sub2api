@@ -23,7 +23,7 @@ func TestLeyiaAdapterPostgres(t *testing.T) {
 	const dsn = "host=leyia-pilot-pg user=postgres dbname=leyia_adapter sslmode=disable"
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { require.NoError(t, db.Close()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	require.NoError(t, ApplyMigrations(ctx, db))
@@ -87,7 +87,7 @@ func TestLeyiaControls(t *testing.T) {
 	const dsn = "host=leyia-pilot-pg user=postgres dbname=leyia_controls sslmode=disable"
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { require.NoError(t, db.Close()) }()
 	ctx := context.Background()
 	require.NoError(t, ApplyMigrations(ctx, db))
 	snapshot := func() string {

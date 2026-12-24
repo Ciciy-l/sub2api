@@ -104,7 +104,11 @@ func (s *store) maintain(dsn string) func() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer db.Close()
+		defer func() {
+			if err := db.Close(); err != nil {
+				log.Print("leyia: closing cleanup pool failed")
+			}
+		}()
 		if s.queue == nil {
 			// A cleanup-only process must never bootstrap an extension.
 			probe, stop := context.WithTimeout(ctx, 2*time.Second)

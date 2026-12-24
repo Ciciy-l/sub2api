@@ -87,3 +87,45 @@ func TestLeyiaMixedRetrySnapshot(t *testing.T) {
 		stop()
 	}
 }
+
+func TestMixedCompleteness(t *testing.T) {
+	stop, ok := hooks.RegisterWith(broken{}, hooks.Options{Body: true, Attempts: true, UpstreamBytes: true})
+	require.True(t, ok)
+	defer stop()
+	for _, path := range []string{"/v1/responses", "/v1/messages", "/v1beta/models/m:generateContent", "/v1internal:streamGenerateContent", "WS"} {
+		for _, order := range []string{"UM", "MU", "MUM"} {
+			ctx := newInbound().Context()
+			for _, step := range order {
+				if step == 'M' {
+					hooks.Submitted(dispatch(ctx, 213))
+				} else if path == "WS" {
+					hooks.Invalidate(ctx)
+				} else {
+					hooks.Submitted(httptest.NewRequest("POST", path, nil).WithContext(ctx))
+				}
+			}
+			require.Equal(t, hooks.Snapshot{BodyBytes: 54, HasBody: true}, hooks.SnapshotFrom(hooks.Copy(ctx, context.Background())), path, order)
+		}
+	}
+}
+
+func TestAuxiliaryAndUnsentRequests(t *testing.T) {
+	stop, ok := hooks.RegisterWith(broken{}, hooks.Options{Attempts: true, UpstreamBytes: true})
+	require.True(t, ok)
+	defer stop()
+	ctx := newInbound().Context()
+	hooks.Submitted(dispatch(ctx, 213))
+	before := hooks.IncompleteCount()
+	unsent := hooks.MarkInference(httptest.NewRequest("POST", "/v1/responses", nil).WithContext(ctx), false)
+	for _, path := range []string{"/v1/messages/count_tokens", "/v1beta/models/m:countTokens", "/v1/moderations"} {
+		aux := httptest.NewRequest("POST", path, nil).WithContext(ctx)
+		hooks.Submitted(aux)
+		hooks.Unsupported(aux) // redirected probe
+	}
+	hooks.Submitted(httptest.NewRequest("GET", "/v1/responses", nil).WithContext(ctx))
+	require.Equal(t, hooks.Snapshot{Attempts: 1, HasUpstream: true, UpstreamBytes: 213}, hooks.SnapshotFrom(ctx))
+	hooks.Submitted(unsent)
+	hooks.Invalidate(ctx)
+	require.Empty(t, hooks.SnapshotFrom(ctx))
+	require.Equal(t, before+1, hooks.IncompleteCount())
+}

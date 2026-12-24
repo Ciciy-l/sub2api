@@ -65,7 +65,7 @@ func TestLeyiaProtocolReads(t *testing.T) {
 	stop, ok := hooks.Register(broken{})
 	require.True(t, ok)
 	defer stop()
-	for _, route := range []string{"/v1/chat/completions", "/responses", "/v1/responses/compact", "/backend-api/codex/responses", "/backend-api/codex/responses/compact", "/v1/messages", "/antigravity/v1/messages", "/v1beta/models/gemini:generateContent", "/v1beta/models/gemini:streamGenerateContent", "/antigravity/v1beta/models/gemini:generateContent", "/v1beta/interactions", "/v1beta/cachedContents", "/embeddings", "/v1/images/generations", "/images/edits", "/v1/videos/generations", "/tts", "/v1/stt", "/v1/systemone", "/v1/web_search", "/alpha/search"} {
+	for _, route := range []string{"/v1/chat/completions", "/responses", "/v1/responses/compact", "/backend-api/codex/responses", "/backend-api/codex/responses/compact", "/v1/messages", "/v1beta/models/gemini:generateContent", "/v1beta/models/gemini:streamGenerateContent", "/v1beta/interactions", "/v1beta/cachedContents", "/embeddings", "/v1/images/generations", "/images/edits", "/v1/videos/generations", "/tts", "/v1/stt", "/v1/systemone", "/v1/web_search", "/alpha/search"} {
 		t.Run(route, func(t *testing.T) {
 			for _, preread := range []bool{false, true} {
 				raw := []byte("--form\r\n中文\x00\xff\r\n--form--\r\n")

@@ -44,8 +44,7 @@ type submissionKey struct{}
 type submission struct{ size int64 }
 
 func MarkInference(req *http.Request, direct bool) *http.Request {
-	if !direct || req == nil || req.URL == nil || req.Method != http.MethodPost {
-		Unsupported(req)
+	if !direct {
 		return req
 	}
 	return markSubmission(req, openAIInference)
@@ -106,6 +105,8 @@ func Submitted(req *http.Request) {
 	ctx := req.Context()
 	meta, ok := ctx.Value(submissionKey{}).(submission)
 	if !ok {
+		// A known but unmarked main handoff breaks the whole upstream sequence.
+		Unsupported(req)
 		return
 	}
 	if c := current(ctx); c != nil {
@@ -124,11 +125,26 @@ func Submitted(req *http.Request) {
 
 // A mixed attempt sequence with an unobservable dispatch is unknown.
 func Unsupported(req *http.Request) {
-	if req == nil || !Enabled() {
+	if !Enabled() || req == nil || req.Method != http.MethodPost || req.URL == nil || current(req.Context()) == nil {
 		return
 	}
-	if c := current(req.Context()); c != nil {
+	path := strings.TrimSuffix(req.URL.Path, "/")
+	if !openAIInference(path) && !anthropicInference(path) && !geminiInference(path) {
+		return
+	}
+	Invalidate(req.Context())
+}
+
+// Invalidate marks a non-HTTP main submission without retaining transport data.
+func Invalidate(ctx context.Context) {
+	if !Enabled() || ctx == nil {
+		return
+	}
+	if c := current(ctx); c != nil {
 		c.mu.Lock()
+		if !c.invalid {
+			incomplete.Add(1)
+		}
 		c.invalid = true
 		c.mu.Unlock()
 	}

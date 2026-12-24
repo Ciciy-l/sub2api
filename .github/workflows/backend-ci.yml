@@ -40,6 +40,12 @@ jobs:
       - name: Integration tests
         working-directory: backend
         run: make test-integration
+      - name: Leyia adapter race and disposable gateway checks
+        working-directory: backend
+        timeout-minutes: 15
+        run: |
+          go test -race -count=1 ./internal/leyia/...
+          bash internal/leyia/isolated.sh
 
   frontend:
     runs-on: ubuntu-latest

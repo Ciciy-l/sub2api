@@ -74,6 +74,7 @@ const (
 )
 
 type store struct {
+	counters
 	wake                            chan struct{}
 	admission                       sync.RWMutex // A writer only takes this lock when stopping.
 	stopping                        bool
@@ -90,7 +91,7 @@ func newStore(db *sql.DB, days int) *store {
 func Start(dsn string) func() {
 	noop := func() {}
 	opt := hooks.Options{Body: os.Getenv("LEYIA_REQUEST_METRICS") == "1", Attempts: os.Getenv("LEYIA_UPSTREAM_ATTEMPTS") == "1", UpstreamBytes: os.Getenv("LEYIA_UPSTREAM_BYTES") == "1"}
-	if !opt.Enabled() {
+	if !opt.Enabled() && os.Getenv("LEYIA_CLEANUP_ONLY") != "1" {
 		return noop
 	}
 	days := 30
@@ -101,6 +102,9 @@ func Start(dsn string) func() {
 			return noop
 		}
 		days = n
+	}
+	if os.Getenv("LEYIA_CLEANUP_ONLY") == "1" {
+		return (&store{days: days}).maintain(dsn)
 	}
 	db, err := sql.Open("postgres", dsn+" connect_timeout=2")
 	if err != nil {
@@ -122,6 +126,7 @@ func Start(dsn string) func() {
 		log.Print("leyia: adapter already installed")
 		return noop
 	}
+	stopCleaner := s.maintain(dsn)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { defer close(done); s.run(stop, flushInterval) }()
@@ -129,6 +134,7 @@ func Start(dsn string) func() {
 		unregister()
 		s.stopAccepting()
 		close(stop)
+		stopCleaner()
 		<-done
 		s.report()
 		db.Close()
@@ -154,15 +160,18 @@ func (s *store) notifyFull() {
 }
 
 func (s *store) TryRecord(k Key, observation hooks.Snapshot) {
-	if !observation.Present() {
+	if k.ID <= 0 || k.User <= 0 || !observation.Present() {
+		s.refused.Add(1)
 		return
 	}
 	if !s.admission.TryRLock() {
+		s.shutdownDrop.Add(1)
 		s.dropped.Add(1)
 		return
 	}
 	defer s.admission.RUnlock()
 	if s.stopping {
+		s.shutdownDrop.Add(1)
 		s.dropped.Add(1)
 		return
 	}
@@ -176,8 +185,10 @@ func (s *store) TryRecord(k Key, observation hooks.Snapshot) {
 	}
 	select {
 	case s.queue <- sample{upstream: upstream, Key: k, size: size, attempts: max(0, observation.Attempts)}:
+		s.accepted.Add(1)
 		s.notifyFull()
 	default:
+		s.full.Add(1)
 		s.dropped.Add(1)
 	}
 }
@@ -201,9 +212,18 @@ func (s *store) flush(parent context.Context) {
 	res, err := s.db.ExecContext(ctx, "INSERT INTO leyia.request_metrics(usage_log_id,user_id,request_body_bytes,upstream_attempts,upstream_request_body_bytes) SELECT id,uid,NULLIF(n,-1),NULLIF(a,0),NULLIF(b,-1) FROM unnest($1::bigint[],$2::bigint[],$3::bigint[],$4::bigint[],$5::bigint[]) AS batch(id,uid,n,a,b) ON CONFLICT DO NOTHING", pq.Array(ids), pq.Array(users), pq.Array(sizes), pq.Array(attempts), pq.Array(upstreams))
 	if err != nil {
 		s.failed.Add(uint64(len(ids)))
+		s.writeErrors.Add(uint64(len(ids)))
+		if ctx.Err() == context.DeadlineExceeded {
+			s.timeouts.Add(1)
+		}
 		return
 	}
-	count, _ := res.RowsAffected()
+	count, err := res.RowsAffected()
+	if err != nil {
+		s.writeErrors.Add(uint64(n))
+		return
+	}
+	s.duplicates.Add(uint64(n) - uint64(count))
 	s.written.Add(uint64(count))
 }
 
@@ -214,6 +234,7 @@ func (s *store) drain(ctx context.Context) {
 	}
 	for len(s.queue) > 0 {
 		<-s.queue
+		s.shutdownDrop.Add(1)
 		s.dropped.Add(1)
 	}
 }
@@ -221,14 +242,13 @@ func (s *store) drain(ctx context.Context) {
 func (s *store) run(stop <-chan struct{}, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	report := time.NewTicker(time.Minute)
-	defer report.Stop()
+
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownDrainLimit)
 		defer cancel()
 		s.drain(ctx)
 	}()
-	var cursor int64
+
 	for {
 		// A busy writer must not starve shutdown while more work is ready.
 		select {
@@ -244,10 +264,6 @@ func (s *store) run(stop <-chan struct{}, interval time.Duration) {
 				continue
 			}
 		case <-tick.C:
-		case <-report.C:
-			cursor = s.clean(cursor)
-			s.report()
-			continue
 		}
 		s.flush(context.Background())
 		s.notifyFull()
@@ -255,18 +271,14 @@ func (s *store) run(stop <-chan struct{}, interval time.Duration) {
 }
 
 func (s *store) report() {
-	log.Printf("leyia metrics written=%d dropped=%d failures=%d reads=%d queued=%d", s.written.Load(), s.dropped.Load(), s.failed.Load(), s.reads.Load(), len(s.queue))
-}
-func (s *store) clean(cursor int64) int64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	var next int64
-	err := s.db.QueryRowContext(ctx, `WITH batch AS (SELECT usage_log_id,user_id FROM leyia.request_metrics WHERE usage_log_id>$1 ORDER BY usage_log_id LIMIT 2000), expired AS (SELECT usage_log_id FROM leyia.request_metrics WHERE created_at<now()-$2::int*interval '1 day' ORDER BY created_at LIMIT 2000), deleted AS (DELETE FROM leyia.request_metrics WHERE usage_log_id IN (SELECT usage_log_id FROM expired UNION ALL SELECT b.usage_log_id FROM batch b WHERE NOT EXISTS(SELECT 1 FROM public.usage_logs u WHERE u.id=b.usage_log_id AND u.user_id=b.user_id))) SELECT coalesce(max(usage_log_id),0) FROM batch`, cursor, s.days).Scan(&next)
-	if err != nil {
-		s.failed.Add(1)
-		return cursor
-	}
-	return next
+	log.Printf("leyia metrics queue=%d accepted=%d refused=%d dropped=%d queue_full=%d shutdown_drop=%d "+
+		"written=%d conflict=%d write_unconfirmed=%d reads=%d read_errors=%d io_timeouts=%d "+
+		"expired=%d orphans=%d passes=%d cleanup_errors=%d cleanup_timeouts=%d cleanup_busy=%d "+
+		"last_cleanup_unix=%d expiry_lag_s=%d primary_unknown=%d incomplete=%d",
+		len(s.queue), s.accepted.Load(), s.refused.Load(), s.dropped.Load(), s.full.Load(), s.shutdownDrop.Load(),
+		s.written.Load(), s.duplicates.Load(), s.writeErrors.Load(), s.reads.Load(), s.readErrors.Load(), s.timeouts.Load(),
+		s.expired.Load(), s.orphans.Load(), s.passes.Load(), s.cleanupErrors.Load(), s.cleanupTimeouts.Load(), s.contended.Load(),
+		s.lastClean.Load(), s.lag.Load(), hooks.UnknownCount(), hooks.IncompleteCount())
 }
 
 // Lookup accepts only IDs already authorized by the caller. Match the owner again.
@@ -286,6 +298,10 @@ func (s *store) Lookup(parent context.Context, keys []Key) map[Key]hooks.Fields 
 	rows, err := s.db.QueryContext(ctx, "SELECT m.usage_log_id,m.user_id,m.request_body_bytes,m.upstream_attempts,m.upstream_request_body_bytes FROM leyia.request_metrics m JOIN unnest($1::bigint[],$2::bigint[]) k(id,owner_id) ON m.usage_log_id=k.id AND m.user_id=k.owner_id WHERE m.created_at>=now()-$3::int*interval '1 day'", pq.Array(ids), pq.Array(users), s.days)
 	if err != nil {
 		s.failed.Add(1)
+		s.readErrors.Add(1)
+		if ctx.Err() == context.DeadlineExceeded {
+			s.timeouts.Add(1)
+		}
 		return nil
 	}
 	defer rows.Close()
@@ -295,12 +311,20 @@ func (s *store) Lookup(parent context.Context, keys []Key) map[Key]hooks.Fields 
 		var n, a, up *int64
 		if rows.Scan(&k.ID, &k.User, &n, &a, &up) != nil {
 			s.failed.Add(1)
+			s.readErrors.Add(1)
+			if ctx.Err() == context.DeadlineExceeded {
+				s.timeouts.Add(1)
+			}
 			return nil
 		}
 		out[k] = hooks.Fields{RequestBodyBytes: n, Admin: hooks.AdminFields{UpstreamAttempts: a, UpstreamRequestBodyBytes: up}}
 	}
 	if rows.Err() != nil {
 		s.failed.Add(1)
+		s.readErrors.Add(1)
+		if ctx.Err() == context.DeadlineExceeded {
+			s.timeouts.Add(1)
+		}
 		return nil
 	}
 	return out

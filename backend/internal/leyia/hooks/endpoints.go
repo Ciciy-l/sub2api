@@ -9,22 +9,20 @@ import (
 // file management, batch/async workers, live sessions and unrelated API paths.
 func usageEndpoint(path string) bool {
 	switch path {
-	case "/v1/messages", "/antigravity/v1/messages", "/v1/systemone", "/v1beta/interactions", "/v1beta/cachedContents",
+	case "/v1/messages", "/v1/systemone", "/v1beta/interactions", "/v1beta/cachedContents",
 		"/backend-api/codex/responses", "/backend-api/codex/responses/compact", "/backend-api/codex/alpha/search":
 		return true
 	}
-	for _, prefix := range []string{"/v1beta/models/", "/antigravity/v1beta/models/"} {
-		if rest, ok := strings.CutPrefix(path, prefix); ok {
-			model, action, ok := strings.Cut(rest, ":")
-			if !ok || model == "" {
-				return false
-			}
-			switch action {
-			case "generateContent", "streamGenerateContent", "embedContent", "batchEmbedContents", "predict":
-				return true
-			}
+	if rest, ok := strings.CutPrefix(path, "/v1beta/models/"); ok {
+		model, action, ok := strings.Cut(rest, ":")
+		if !ok || model == "" {
 			return false
 		}
+		switch action {
+		case "generateContent", "streamGenerateContent", "embedContent", "batchEmbedContents", "predict":
+			return true
+		}
+		return false
 	}
 	switch strings.TrimPrefix(path, "/v1") {
 	case "/chat/completions", "/responses", "/responses/compact", "/embeddings", "/images/generations", "/images/edits",

@@ -22,10 +22,13 @@ func TestSnapshotQueue(t *testing.T) {
 	require.True(t, ok)
 	defer stop()
 	v := hooks.Snapshot{HasBody: true}
-	hooks.Inserted(Key{1, 2}, v)
+	hooks.Inserted(Key{ID: 1, User: 2}, v)
 	v.BodyBytes = 3
-	hooks.Inserted(Key{2, 2}, v)
+	hooks.Inserted(Key{ID: 2, User: 2}, v)
 	require.Equal(t, uint64(1), s.dropped.Load())
+	require.EqualValues(t, 1, s.full.Load())
+	s.TryRecord(Key{}, v)
+	require.EqualValues(t, 1, s.refused.Load())
 	require.Zero(t, (<-s.queue).size)
 }
 
@@ -49,6 +52,10 @@ func TestMetricsPostgres(t *testing.T) {
 	// earlier migration ledger insert. Never repair history in the application.
 	exec("INSERT INTO leyia.migrations(version,checksum) VALUES(3,'bad')")
 	require.ErrorContains(t, migrate(ctx, db), "checksum mismatch at 3")
+	t.Setenv("LEYIA_REQUEST_METRICS", "1")
+	stopDisabled := Start("host=leyia-pilot-pg user=postgres dbname=leyia_test sslmode=disable")
+	require.False(t, hooks.Enabled())
+	stopDisabled()
 	var unchanged bool
 	require.NoError(t, db.QueryRow("SELECT NOT EXISTS (SELECT 1 FROM leyia.migrations WHERE version=2) AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='leyia' AND table_name='request_metrics' AND column_name='upstream_attempts') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='leyia' AND table_name='request_metrics' AND column_name='request_body_bytes' AND is_nullable='NO')").Scan(&unchanged))
 	require.True(t, unchanged)
@@ -57,21 +64,21 @@ func TestMetricsPostgres(t *testing.T) {
 		require.NoError(t, migrate(ctx, db))
 	}
 	s := &store{db: db, days: 1, queue: make(chan sample, 10)}
-	s.TryRecord(Key{91, 2}, hooks.Snapshot{HasUpstream: true, UpstreamBytes: 0})
-	s.TryRecord(Key{89, 2}, hooks.Snapshot{Attempts: 3})
-	s.TryRecord(Key{90, 2}, hooks.Snapshot{HasBody: true, BodyBytes: 7, Attempts: 2})
+	s.TryRecord(Key{ID: 91, User: 2}, hooks.Snapshot{HasUpstream: true, UpstreamBytes: 0})
+	s.TryRecord(Key{ID: 89, User: 2}, hooks.Snapshot{Attempts: 3})
+	s.TryRecord(Key{ID: 90, User: 2}, hooks.Snapshot{HasBody: true, BodyBytes: 7, Attempts: 2})
 	s.flush(ctx)
-	check := s.Lookup(ctx, []Key{{88, 2}, {89, 2}, {90, 2}, {91, 2}})
+	check := s.Lookup(ctx, []Key{{ID: 88, User: 2}, {ID: 89, User: 2}, {ID: 90, User: 2}, {ID: 91, User: 2}})
 	require.Len(t, check, 4)
-	require.Nil(t, check[Key{91, 2}].Admin.UpstreamAttempts)
-	require.Nil(t, check[Key{91, 2}].RequestBodyBytes)
-	require.Zero(t, *check[Key{91, 2}].Admin.UpstreamRequestBodyBytes)
-	require.Zero(t, *check[Key{88, 2}].RequestBodyBytes)
-	require.Nil(t, check[Key{88, 2}].Admin.UpstreamAttempts)
-	require.Nil(t, check[Key{89, 2}].RequestBodyBytes)
-	require.Equal(t, int64(3), *check[Key{89, 2}].Admin.UpstreamAttempts)
-	require.Equal(t, int64(2), *check[Key{90, 2}].Admin.UpstreamAttempts)
-	require.Equal(t, int64(7), *check[Key{90, 2}].RequestBodyBytes)
+	require.Nil(t, check[Key{ID: 91, User: 2}].Admin.UpstreamAttempts)
+	require.Nil(t, check[Key{ID: 91, User: 2}].RequestBodyBytes)
+	require.Zero(t, *check[Key{ID: 91, User: 2}].Admin.UpstreamRequestBodyBytes)
+	require.Zero(t, *check[Key{ID: 88, User: 2}].RequestBodyBytes)
+	require.Nil(t, check[Key{ID: 88, User: 2}].Admin.UpstreamAttempts)
+	require.Nil(t, check[Key{ID: 89, User: 2}].RequestBodyBytes)
+	require.Equal(t, int64(3), *check[Key{ID: 89, User: 2}].Admin.UpstreamAttempts)
+	require.Equal(t, int64(2), *check[Key{ID: 90, User: 2}].Admin.UpstreamAttempts)
+	require.Equal(t, int64(7), *check[Key{ID: 90, User: 2}].RequestBodyBytes)
 	s.reads.Store(0)
 	exec("DELETE FROM leyia.request_metrics WHERE usage_log_id>=88")
 	stop, ok := hooks.Register(s)
@@ -79,7 +86,7 @@ func TestMetricsPostgres(t *testing.T) {
 	defer stop()
 	zero, large := int64(0), int64(1<<20)
 	record := func(id, user int64, n *int64) {
-		hooks.Inserted(Key{id, user}, hooks.Snapshot{BodyBytes: *n, HasBody: true})
+		hooks.Inserted(Key{ID: id, User: user}, hooks.Snapshot{BodyBytes: *n, HasBody: true})
 	}
 	exec("INSERT INTO public.usage_logs(user_id,request_id,api_key_id) VALUES(2,'same',4),(1,'same',3)")
 	record(1, 2, &large)
@@ -88,7 +95,7 @@ func TestMetricsPostgres(t *testing.T) {
 	s.flush(ctx)
 	record(2, 1, &large)
 	s.flush(ctx)
-	keys := []Key{{1, 2}, {2, 1}, {1, 1}, {3, 1}}
+	keys := []Key{{ID: 1, User: 2}, {ID: 2, User: 1}, {ID: 1, User: 1}, {ID: 3, User: 1}}
 	out := hooks.Lookup(ctx, keys)
 	require.Len(t, out, 2)
 	require.Equal(t, large, *out[keys[0]].RequestBodyBytes)
@@ -103,17 +110,21 @@ func TestMetricsPostgres(t *testing.T) {
 	require.Empty(t, hooks.Lookup(ctx, keys))
 	record(3, 1, &large)
 	s.flush(ctx)
+	require.EqualValues(t, 2, s.timeouts.Load())
+	require.EqualValues(t, 1, s.writeErrors.Load())
+	require.EqualValues(t, 1, s.readErrors.Load())
 	require.Less(t, time.Since(start), 2*time.Second)
 	require.NoError(t, tx.Rollback())
 	exec("UPDATE leyia.request_metrics SET created_at=now()-interval '2 days' WHERE usage_log_id=1;DELETE FROM public.usage_logs WHERE id=2")
-	s.clean(0)
+	_, cleanErr := s.step(ctx, db, &sweep{})
+	require.NoError(t, cleanErr)
 	var count int
 	require.NoError(t, db.QueryRow("select count(*) from leyia.request_metrics").Scan(&count))
 	require.Zero(t, count)
 	// Start shutdown with 15 full batches and a partial tail already waiting.
 	pending := newStore(db, 1)
 	for i := range queueCapacity - 1 {
-		pending.TryRecord(Key{int64(100 + i), 2}, hooks.Snapshot{HasBody: true, BodyBytes: int64(i)})
+		pending.TryRecord(Key{ID: int64(100 + i), User: 2}, hooks.Snapshot{HasBody: true, BodyBytes: int64(i)})
 	}
 	pending.stopAccepting()
 	stopWorker := make(chan struct{})
@@ -125,7 +136,7 @@ func TestMetricsPostgres(t *testing.T) {
 	// A blocked INSERT may consume the drain deadline but never the main pool.
 	blocked := newStore(db, 1)
 	for i := range batchSize + 5 {
-		blocked.TryRecord(Key{int64(10000 + i), 3}, hooks.Snapshot{HasBody: true})
+		blocked.TryRecord(Key{ID: int64(10000 + i), User: 3}, hooks.Snapshot{HasBody: true})
 	}
 	blocked.stopAccepting()
 	hold, err := db.Begin()
@@ -157,7 +168,7 @@ func TestQueueCoalescedWakeAndTail(t *testing.T) {
 	}
 	const total = 3*batchSize + 17
 	for i := 1; i <= total; i++ {
-		s.TryRecord(Key{int64(i), 7}, hooks.Snapshot{HasBody: true, BodyBytes: 37})
+		s.TryRecord(Key{ID: int64(i), User: 7}, hooks.Snapshot{HasBody: true, BodyBytes: 37})
 	}
 	require.Len(t, s.wake, 1)
 	stop, done := make(chan struct{}), make(chan struct{})
@@ -181,7 +192,7 @@ func TestQueueSparseTick(t *testing.T) {
 	defer db.Close()
 	s := newStore(db, 30)
 	m.ExpectExec("INSERT INTO leyia.request_metrics").WillReturnResult(sqlmock.NewResult(0, 1))
-	s.TryRecord(Key{42, 7}, hooks.Snapshot{HasBody: true})
+	s.TryRecord(Key{ID: 42, User: 7}, hooks.Snapshot{HasBody: true})
 	require.Empty(t, s.wake)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() { defer close(done); s.run(stop, flushInterval) }()
@@ -197,7 +208,7 @@ func TestQueueStopMultipleBatchesAndExpiredDeadline(t *testing.T) {
 		s := newStore(db, 30)
 		const total = queueCapacity - 1
 		for i := range total {
-			s.TryRecord(Key{int64(i + 1), 7}, hooks.Snapshot{HasBody: true})
+			s.TryRecord(Key{ID: int64(i + 1), User: 7}, hooks.Snapshot{HasBody: true})
 		}
 		s.stopAccepting()
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownDrainLimit)
@@ -234,7 +245,7 @@ func TestQueueConcurrentAdmissionShutdown(t *testing.T) {
 			defer wg.Done()
 			<-gate
 			for j := range 1000 {
-				s.TryRecord(Key{int64(i*1000 + j + 1), 5}, hooks.Snapshot{HasBody: true})
+				s.TryRecord(Key{ID: int64(i*1000 + j + 1), User: 5}, hooks.Snapshot{HasBody: true})
 			}
 		}()
 	}
@@ -242,7 +253,7 @@ func TestQueueConcurrentAdmissionShutdown(t *testing.T) {
 	s.stopAccepting()
 	wg.Wait()
 	n := len(s.queue)
-	s.TryRecord(Key{12345, 5}, hooks.Snapshot{HasBody: true})
+	s.TryRecord(Key{ID: 12345, User: 5}, hooks.Snapshot{HasBody: true})
 	require.Len(t, s.queue, n)
 	require.Equal(t, uint64(senders*1000+1), uint64(n)+s.dropped.Load())
 }

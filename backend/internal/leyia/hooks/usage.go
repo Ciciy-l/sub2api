@@ -178,3 +178,14 @@ func Lookup(ctx context.Context, keys []Key) map[Key]Fields {
 	}
 	return out
 }
+
+// These count observations, never inferred lost or committed business rows.
+var unknown, incomplete atomic.Uint64
+
+func Unconfirmed(n int) {
+	if n > 0 {
+		unknown.Add(uint64(n))
+	}
+}
+func UnknownCount() uint64    { return unknown.Load() }
+func IncompleteCount() uint64 { return incomplete.Load() }

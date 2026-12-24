@@ -57,6 +57,7 @@ func insertObserved(ctx context.Context, db sqlExecutor, query string, args []an
 	}
 	rows, err := db.QueryContext(ctx, query+" RETURNING id,user_id,api_key_id,request_id", args...)
 	if err != nil {
+		hooks.Unconfirmed(len(pending))
 		return err
 	}
 	defer rows.Close()
@@ -69,6 +70,7 @@ func insertObserved(ctx context.Context, db sqlExecutor, query string, args []an
 		var id, user, api int64
 		var req sql.NullString
 		if rows.Scan(&id, &user, &api, &req) != nil {
+			hooks.Unconfirmed(1)
 			log.Print("leyia: skipped unrecognized usage result")
 			continue
 		}
@@ -79,6 +81,7 @@ func insertObserved(ctx context.Context, db sqlExecutor, query string, args []an
 	// Drain the statement before notifying any observer. Never propagate a
 	// telemetry error back into the primary retry path.
 	if err := rows.Err(); err != nil {
+		hooks.Unconfirmed(len(pending))
 		return err
 	}
 	for _, a := range accepted {

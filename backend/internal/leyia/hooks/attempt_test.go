@@ -29,7 +29,7 @@ func TestLeyiaAttempts(t *testing.T) {
 			require.Equal(t, body || attempts, ok)
 			ctx := newInbound().Context()
 			req := dispatch(ctx, 30)
-			hooks.Submitted(httptest.NewRequest("POST", "/v1/responses", nil).WithContext(ctx))
+			hooks.Submitted(httptest.NewRequest("POST", "/v1/moderations", nil).WithContext(ctx))
 			hooks.Submitted(hooks.MarkInference(httptest.NewRequest("POST", "/v1/messages/count_tokens", nil).WithContext(ctx), true))
 			require.Zero(t, hooks.SnapshotFrom(ctx).Attempts)
 			hooks.Submitted(req)

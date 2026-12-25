@@ -163,12 +163,12 @@ describe('admin UsageTable tooltip', () => {
       })
       const trigger = wrapper.get('button.group.relative')
       await trigger.trigger('focus')
-      if (bytes == null) expect(wrapper.find('.tabular-nums.text-primary-200').exists()).toBe(false)
+      if (bytes == null) expect(wrapper.find('[data-testid="request-metrics"] .font-medium.text-white').exists()).toBe(false)
       else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
       await trigger.trigger('keydown', { key: 'Escape' })
       expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
       await trigger.trigger('click')
-      if (bytes == null) expect(wrapper.find('.tabular-nums.text-primary-200').exists()).toBe(false)
+      if (bytes == null) expect(wrapper.find('[data-testid="request-metrics"] .font-medium.text-white').exists()).toBe(false)
       else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
       wrapper.unmount()
     }
@@ -193,7 +193,7 @@ describe('admin UsageTable tooltip', () => {
         await wrapper.get('button.group.relative').trigger('focus')
         const tip = wrapper.get('[role="tooltip"] .whitespace-nowrap')
         expect(tip.text().split(label)).toHaveLength(2)
-        expect(tip.get('.tabular-nums.text-primary-200').element.parentElement?.textContent).toBe(label + '159 B')
+        expect(tip.get('[data-testid="request-metrics"] .font-medium.text-white').element.parentElement?.textContent).toBe(label + '159 B')
         wrapper.unmount()
       }
     } finally {
@@ -215,7 +215,12 @@ describe('admin UsageTable tooltip', () => {
             global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
           })
           await wrapper.get('button.group.relative').trigger('click')
-          const values = wrapper.get('[data-testid="request-metrics"]').text()
+          const metrics = wrapper.get('[data-testid="request-metrics"]')
+          for (const row of metrics.findAll('div')) {
+            expect(row.get('span:first-child').classes()).toContain('text-gray-400')
+            expect(row.get('span:last-child').classes()).toEqual(['font-medium', 'text-white'])
+          }
+          const values = metrics.text()
           expect(values).toContain(labels.requestBodyBytes + '153 B')
           if (admin) {
             expect(values).toContain(labels.upstreamAttempts + '3')

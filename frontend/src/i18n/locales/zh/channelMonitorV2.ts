@@ -1,6 +1,11 @@
 /** Channel Monitor V2 (user + admin passive monitor UI) */
 export default {
   channelMonitorV2: {
+    filterToggle: '筛选',
+    advanced: '高级分析',
+    lowSample: '样本不足',
+    idle: '无流量',
+    unrated: '未评分',
     title: '渠道监控',
     updating: '正在更新数据',
     updatedTo: '更新至 {time}',

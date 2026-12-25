@@ -431,10 +431,10 @@
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
-            <div v-if="metrics.length" class="space-y-1.5 border-t border-gray-700 pt-1.5" data-testid="request-metrics">
+            <div v-if="metrics.length" class="mt-1.5 border-t border-gray-700 pt-1.5" data-testid="request-metrics">
               <div v-for="item in metrics" :key="item.label" class="flex items-center justify-between gap-4">
-                <span class="text-gray-300">{{ item.label }}</span>
-                <span class="font-medium tabular-nums text-primary-200">{{ item.value }}</span>
+                <span class="text-gray-400">{{ item.label }}</span>
+                <span class="font-medium text-white">{{ item.value }}</span>
               </div>
             </div>
             <CacheReadRatio v-if="tokenTooltipData" :row="tokenTooltipData" variant="detail" />

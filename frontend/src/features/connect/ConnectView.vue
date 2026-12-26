@@ -12,7 +12,8 @@
           <router-link v-if="plaza" to="/model-plaza">{{ t('nav.modelPlaza') }} ↗</router-link>
         </div>
       </header>
-      <div class="guide-grid">
+      <KeySetup v-if="keyTarget" :target="keyTarget" :mag="mag" @exit="keyTarget=undefined" />
+      <div v-else class="guide-grid">
         <nav class="tools">
           <button class="independent" :aria-pressed="!tool" @click="tool=undefined"><Icon name="grid" size="sm" />{{tr('独立导入','Direct import')}}</button>
           <span class="guide-label">{{tr('工具教程','Tool guides')}}</span>
@@ -47,6 +48,8 @@
   </component>
 </template>
 <script setup lang="ts">
+import KeySetup from './KeySetup.vue'
+import { takeKey } from './keyContext'
 import Icon from '@/components/icons/Icon.vue'
 import ImportActions from './ImportActions.vue'
 import {useRoute} from 'vue-router'
@@ -61,9 +64,10 @@ const app=useAppStore(), auth=useAuthStore(),{t,locale}=useI18n(),{copyToClipboa
 const tr=(cn:string,en:string)=>locale.value==='zh'?cn:en
 const plaza=computed(()=>app.cachedPublicSettings?.model_plaza_enabled===true)
 // Model context belongs to this navigation entry, never to a previous tool choice.
+const keyTarget = ref(takeKey())
 const incoming = selection.value
 selection.value = undefined
-const pick: typeof incoming = incoming ?? history.state?.leyiaModel
+const pick: typeof incoming = keyTarget.value ? undefined : incoming ?? history.state?.leyiaModel
 const selected = computed(() => pick?.owner === auth.user?.id &&
   (!pick?.model || (plaza.value && (auth.isAuthenticated || !app.cachedPublicSettings?.model_plaza_require_auth))) ? pick : undefined)
 const tool = ref<Client | undefined>(incoming?.owner === auth.user?.id ? incoming?.client : undefined)
@@ -81,6 +85,8 @@ const config=computed(()=>tool.value ? manual(tool.value,root.value,selected.val
 const path=computed(()=>os.value==='Windows'?config.value[0].replace('~/','%USERPROFILE%\\').replace(/\//g,'\\'):config.value[0])
 const route=useRoute()
 watch(()=>route.fullPath,retainContext,{immediate:true,flush:'post'})
+watch(() => auth.user?.id, () => { keyTarget.value = undefined })
+watch(() => route.path, path => { if (path === '/connect') keyTarget.value = undefined })
 const mag=computed(()=>route.params.manager==='magpie')
 const tips=computed(()=>({
  claude:tr('安装 CLI 后合并设置，再启动新终端。','Install the CLI, merge settings and start a fresh terminal.'),

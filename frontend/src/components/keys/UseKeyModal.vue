@@ -1,5 +1,5 @@
 <template>
-  <BaseDialog
+  <component :is="embedded ? 'div' : BaseDialog"
     :show="show"
     :title="t('keys.useKeyModal.title')"
     width="wide"
@@ -23,6 +23,7 @@
 
       <!-- Platform-specific content -->
       <template v-else>
+        <slot name="actions" :client="activeClientTab" />
         <!-- Description -->
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ platformDescription }}
@@ -253,7 +254,7 @@
       </template>
     </div>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <div class="flex justify-end">
         <button
           @click="emit('close')"
@@ -263,7 +264,7 @@
         </button>
       </div>
     </template>
-  </BaseDialog>
+  </component>
 </template>
 
 <script setup lang="ts">
@@ -284,6 +285,7 @@ import {
 } from '@/utils/codexCatalogConfig'
 
 interface Props {
+  embedded?: boolean
   show: boolean
   apiKey: string
   baseUrl: string
@@ -335,7 +337,7 @@ let codexModelManifestController: AbortController | null = null
 let codexModelManifestRequestID = 0
 
 const showCodexModelCatalog = computed(() =>
-  props.show &&
+  props.show && !props.embedded &&
   (activeClientTab.value === 'codex' ||
     (props.platform === 'openai' && activeClientTab.value === 'codex-ws'))
 )
@@ -375,7 +377,7 @@ const defaultClientTab = computed(() => {
 })
 
 watch(() => [props.platform, props.claudeCodeOnly], () => {
-  activeTab.value = 'unix'
+  activeTab.value = props.embedded && navigator.userAgent.includes('Win') ? (['codex','codex-ws','grok'].includes(activeClientTab.value) ? 'windows' : 'powershell') : 'unix'
   activeClientTab.value = defaultClientTab.value
   codexAuthMode.value = 'api-key'
 }, { immediate: true })
@@ -396,7 +398,7 @@ watch(codexManifestContext, (context, previousContext) => {
 
 // Reset shell tab when client changes
 watch(activeClientTab, () => {
-  activeTab.value = 'unix'
+  activeTab.value = props.embedded && navigator.userAgent.includes('Win') ? (['codex','codex-ws','grok'].includes(activeClientTab.value) ? 'windows' : 'powershell') : 'unix'
 })
 
 // Icon components

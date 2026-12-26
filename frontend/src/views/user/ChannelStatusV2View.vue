@@ -1,6 +1,7 @@
 <template>
   <AppLayout>
     <div class="monitor-workspace space-y-5 pb-12" data-monitor="v2">
+      <OfficialStatus />
       <section class="card">
         <header class="page-header monitor-summary">
           <div class="min-w-0">
@@ -373,6 +374,7 @@
 </template>
 
 <script setup lang="ts">
+import OfficialStatus from "@/components/user/monitor/OfficialStatus.vue"
 import StatusRows from '@/components/user/monitor/StatusRows.vue'
 import { vSegment } from '@/components/common/segment'
 import { useI18n } from 'vue-i18n'

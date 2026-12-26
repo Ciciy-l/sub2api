@@ -574,6 +574,8 @@ func registerPromoCodeRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
 	adminSettings := admin.Group("/settings")
 	registerScopedAdminKeyRoutes(adminSettings, h, stepUpAuth)
+	adminSettings.GET("/leyia/official-status", officialSettings)
+	adminSettings.PUT("/leyia/official-status", officialSettings)
 	adminSettings.GET("/leyia", leyiaSettings)
 	adminSettings.PUT("/leyia", leyiaSettings)
 	{

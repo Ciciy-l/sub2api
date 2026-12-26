@@ -30,9 +30,11 @@
       <button v-if="saved && !saved.cleanup_only" type="button" class="btn btn-primary" :disabled="busy || !dirty || !valid || !!error" @click="save">{{ t('admin.settings.leyia.save') }}</button>
     </div>
   </section>
+  <OfficialStatusSettings />
 </template>
 
 <script setup lang="ts">
+import OfficialStatusSettings from './OfficialStatusSettings.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiClient } from '@/api/client'

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/leyia/hooks"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/officialstatus"
 	"github.com/lib/pq"
 )
 
@@ -138,11 +139,16 @@ func Start(dsn string) func() {
 	}
 	lifetime, end := context.WithCancel(context.Background())
 	go m.poll(lifetime)
+	stopOfficial := noop
+	if !defaults.CleanupOnly {
+		stopOfficial = officialstatus.Start(lifetime, db)
+	}
 	stopCleaner := s.maintain(dsn)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { defer close(done); s.run(stop, flushInterval) }()
 	return sync.OnceFunc(func() {
+		stopOfficial()
 		end()
 		live.CompareAndSwap(m, nil)
 		m.mu.Lock()

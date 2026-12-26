@@ -23,6 +23,8 @@ while IFS= read -r path; do
  .github/workflows/backend-ci.yml|backend/cmd/server/VERSION|deploy/compose.leyia.yml|docs/leyia-4.md)
    echo "Review release metadata separately: $path"; continue ;;
  backend/internal/leyia/*|backend/internal/*/leyia_*.go|backend/cmd/server/leyia_usage.go) ;;
+ backend/internal/server/routes/user.go|frontend/src/components/admin/settings/OfficialStatusSettings.vue|frontend/src/components/user/monitor/OfficialStatus.vue) ;;
+ frontend/src/views/user/ChannelStatusV2View.vue|frontend/src/components/user/monitor/StatusRows.vue|frontend/src/features/channel-monitor-v2/latencySpark.ts|frontend/src/features/channel-monitor-v2/__tests__/latencySpark.spec.ts|frontend/src/features/channel-monitor-v2/__tests__/traffic.spec.ts|frontend/src/features/channel-monitor-v2/__tests__/designSystem.structure.spec.ts|frontend/src/i18n/locales/??/channelMonitorV2.ts) ;;
  backend/internal/server/routes/admin.go|backend/internal/server/routes/leyia_settings.go|backend/internal/server/routes/leyia_settings_test.go) ;;
  frontend/src/views/admin/SettingsView.vue|frontend/src/components/admin/settings/LeyiaSettings.vue|frontend/src/components/admin/settings/__tests__/LeyiaSettings.spec.ts|frontend/src/i18n/locales/??/admin/settings.ts) ;;
  backend/cmd/server/main.go|frontend/src/components/admin/usage/__tests__/UsageTable.spec.ts|frontend/src/components/admin/usage/UsageTable.vue|frontend/src/views/admin/UsageView.vue|frontend/src/types/index.ts) ;;

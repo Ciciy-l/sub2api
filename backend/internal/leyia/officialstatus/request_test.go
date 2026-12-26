@@ -120,8 +120,10 @@ func TestCooldown(t *testing.T) {
 func TestTLSStallAndCancel(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer ln.Close()
-	tr := client.Transport.(*http.Transport).Clone()
+	defer func() { _ = ln.Close() }()
+	base, ok := client.Transport.(*http.Transport)
+	require.True(t, ok)
+	tr := base.Clone()
 	tr.TLSHandshakeTimeout = 75 * time.Millisecond
 	defer tr.CloseIdleConnections()
 	r := round{provider: "openai", client: &http.Client{Transport: tr, Timeout: time.Second}}

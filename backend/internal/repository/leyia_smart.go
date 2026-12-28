@@ -95,7 +95,7 @@ func (r *apiKeyRepository) writeLockedBinding(ctx context.Context, c *dbent.Clie
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		if !rows.Next() {
 			if err = rows.Err(); err != nil {
 				return err

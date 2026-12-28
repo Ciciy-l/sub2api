@@ -80,7 +80,11 @@ func smartSession(c *gin.Context, body []byte, key int64, model string) string {
 
 // A process-local pseudonym, not a credential or a user identifier. We cannot
 // infer a conversation from a shared prompt cache or a metadata.user_id.
-var conversationSalt = func() (s [32]byte) { rand.Read(s[:]); return }()
+var conversationSalt = func() (s [32]byte) {
+	// crypto/rand.Read always fills the buffer or terminates the process.
+	_, _ = rand.Read(s[:])
+	return s
+}()
 
 func smartConversation(c *gin.Context, key int64, model string) string {
 	value, _ := explicitSession(c)

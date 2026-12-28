@@ -239,7 +239,11 @@ func (s *state) observe(ev Event, now time.Time) {
 		} else {
 			if len(s.pins) >= maxPins {
 				first := s.pinOrder.Front()
-				delete(s.pins, first.Value.(string))
+				oldest, ok := first.Value.(string)
+				if !ok {
+					return
+				}
+				delete(s.pins, oldest)
 				s.pinOrder.Remove(first)
 			}
 			entry = s.pinOrder.PushBack(ev.Session)

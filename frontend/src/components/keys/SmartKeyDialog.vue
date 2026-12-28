@@ -9,7 +9,7 @@
       </div>
       <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       <p v-if="!policy && busy" role="status" class="hint py-10 text-center">{{ label('正在读取策略…','Loading policy…') }}</p>
-      <fieldset v-if="policy && tab===0" :disabled="busy || !!confirm" class="min-w-0 space-y-4">
+      <fieldset v-if="policy && tab===0" :disabled="busy || !!confirm || !!uncertain" class="min-w-0 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div>
             <h4 class="font-semibold">{{ label('启用智能密钥','Enable smart key') }}</h4>
@@ -18,8 +18,20 @@
           <SmartSwitch v-model="policy.enabled" :label="label('启用智能密钥','Enable smart key')" :disabled="!available && !original" data-testid="smart-enable" />
         </div>
         <p v-if="!available" class="warning">{{ label('管理员已暂停智能密钥。关闭此开关并保存可恢复普通调用。','Smart keys are paused. Switch off and save to resume regular requests.') }}</p>
-        <SmartPolicyFields v-if="policy.enabled" v-model="policy" :groups="groups" :rates="rates" :missing="missing" />
-        <p v-else-if="original" class="warning">{{ label('保存后将清除当前策略，后续请求只使用基础组。','Saving clears this policy. Future calls will use the base group only.') }}</p>
+        <div v-if="policy.enabled && moved" class="warning" role="alert">
+          {{ base ? label('密钥已迁至其他组。原策略已暂停，不会自动改用普通计费。','The binding changed. This policy is paused.') : label('密钥已解绑。可以关闭策略后重新绑定，或选择可用基础组修复。','This key is unbound. Turn off routing to rebind, or select a base to repair.') }}
+          <button v-if="base && groups.some(g=>g.id===base)" type="button" class="link" @click="adoptBase">{{ label('采用当前绑定组','Use current group') }} · {{ name(base) }}</button>
+          <button v-else-if="!base && groups.some(g=>g.id===policy?.primary)" type="button" class="link" @click="repaired=true">{{ label('重新绑定原基础组','Rebind previous base') }} · {{ name(policy.primary) }}</button>
+        </div>
+        <p v-if="policy.enabled && !moved && policy.primary!==base" class="warning">{{ label('保存后将同时更新基础组和策略','Save to change both base and policy') }} · {{ name(base) }} → {{ name(policy.primary) }}</p>
+        <template v-if="policy.enabled">
+          <SmartPolicyFields v-model="policy" :groups="groups" :rates="rates" :missing="!!missing.length" :existing="original" :utc-offset="utcOffset" :rates-ready="ratesReady" />
+          <div v-if="missing.length" class="flex flex-wrap gap-3">
+            <button type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
+            <button v-for="id in missing.filter(id=>id!==policy?.primary)" :key="id" type="button" class="link" @click="policy.groups=policy.groups.filter(g=>g!==id)">{{ label('移除','Remove') }} {{ name(id) }}</button>
+          </div>
+        </template>
+        <p v-else-if="original" class="warning">{{ base ? label('保存后将清除当前策略，普通请求使用当前绑定组','Saving clears the policy and uses the bound group') + ' · ' + name(base) : label('保存后将清除当前策略。密钥尚未绑定分组，请在编辑页重新绑定。','Saving clears the policy. Assign a group before using this key.') }}</p>
         <button v-if="!policy.enabled && !original" type="button" class="link" @click="emit('editGroup')">{{ label('编辑密钥分组','Edit key group') }}</button>
       </fieldset>
       <SmartActivity v-if="report && tab===1" :report="report" :groups="groups" />
@@ -42,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -50,10 +62,10 @@ import SmartActivity from './SmartActivity.vue'
 import SmartSegments from './SmartSegments.vue'
 import SmartSwitch from './SmartSwitch.vue'
 import SmartPolicyFields from './SmartPolicyFields.vue'
-import { defaultStickyMinutes, eligibleGroups, validPolicy, policyPayload, smartDetail, type SmartPolicy, type SmartReport } from '@/api/smartKeys'
+import { defaultStickyMinutes, eligibleGroups, validPolicy, policyPayload, policyMatches, smartDetail, type SmartPolicy, type SmartReport } from '@/api/smartKeys'
 import type { ApiKey, Group } from '@/types'
-const props = defineProps<{ apiKey: ApiKey; groups: Group[]; rates: Record<number,number>; initial: boolean }>()
-const emit = defineEmits<{ close: []; saved: [enabled: boolean, strategy: SmartPolicy['strategy']]; editGroup: [] }>()
+const props = defineProps<{ apiKey: ApiKey; groups: Group[]; rates: Record<number,number>; initial: boolean; utcOffset?:string; ratesReady?:boolean }>()
+const emit = defineEmits<{ close: []; saved: [enabled: boolean, strategy: SmartPolicy['strategy']]; editGroup: []; reloadGroups: []; synced: [enabled:boolean,strategy:SmartPolicy['strategy'],base:number] }>()
 const { locale } = useI18n()
 const label = (zh: string, en: string) => locale.value?.startsWith('zh') ? zh : en
 const policy = ref<SmartPolicy>()
@@ -61,18 +73,45 @@ const report = ref<SmartReport>()
 const available = ref(false)
 const busy = ref(false)
 const original = ref(false)
-const missing = ref(false)
+const base = ref(0)
+const modern = ref(false)
+const priorBase = ref(0)
+const repaired = ref(false)
+const name = (id:number) => props.groups.find(g=>g.id===id)?.name ?? '#' + id
+const moved = computed(() => original.value && priorBase.value !== base.value && !repaired.value)
+const missing = computed(() => {
+  const p = policy.value
+  if (!p) return []
+  const allowed = new Set(eligibleGroups(props.groups,p.primary).map(g=>g.id))
+  return p.groups.filter(id=>!allowed.has(id))
+})
+function adoptBase() {
+  const p=policy.value
+  if (!p || !base.value) return
+  if (!p.groups.includes(base.value) && p.groups.length>=8) {error.value=label('请先移除一个候选组，再采用当前绑定组。','Remove one candidate before adopting this group.');return}
+  error.value=''
+  p.primary=base.value
+  if (!p.groups.includes(p.primary)) p.groups.unshift(p.primary)
+  repaired.value=true
+}
+const opener = document.activeElement as HTMLElement | null
+onUnmounted(() => {
+  const target = opener?.isConnected && opener !== document.body ? opener
+    : document.querySelector<HTMLElement>('[data-smart-entry="' + props.apiKey.id + '"]')
+  target?.focus({preventScroll:true})
+})
 const message = ref('')
 const baseline = ref('')
 const tab = ref(0)
 const error = ref('')
 const conflict = ref(false)
+const uncertain = ref<SmartPolicy>()
 const confirm = ref<'close'|'refresh'|null>(null)
-const dirty = computed(() => !!policy.value && JSON.stringify(policy.value) !== baseline.value)
+const dirty = computed(() => !!policy.value && (repaired.value || JSON.stringify(policy.value) !== baseline.value))
 const valid = computed(() => {
   const p = policy.value
   if (!p) return false
-  return p.enabled ? available.value && p.primary === props.apiKey.group_id && validPolicy(p,props.groups) : original.value
+  return modern.value && (p.enabled ? available.value && !moved.value && validPolicy(p,props.groups) : original.value)
 })
 function close() {
   if (busy.value) return
@@ -82,7 +121,7 @@ function close() {
 }
 function refresh() {
   if (tab.value) return sync('report')
-  if (dirty.value) confirm.value = 'refresh'
+  if (dirty.value && !uncertain.value) confirm.value = 'refresh'
   else return sync('load')
 }
 function discard() {
@@ -98,37 +137,50 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
   message.value = ''
   if (mode !== 'report') error.value = ''
   try {
-    const result = await smartDetail(props.apiKey.id, write && policy.value ? policyPayload(policy.value) : undefined)
+    const sent = write && policy.value ? policyPayload(policy.value) : undefined
+    const result = sent ? await smartDetail(props.apiKey.id, sent, base.value) : await smartDetail(props.apiKey.id, undefined)
     report.value = result.report
+    modern.value = result.contract === 2 && Number.isSafeInteger(result.base_group_id)
+    const actualBase=result.base_group_id ?? props.apiKey.group_id ?? 0
+    const p = { ...result.policy, sticky_minutes: result.policy.sticky_minutes ?? defaultStickyMinutes, groups:[...(result.policy.groups ?? [])], weights:{...result.policy.weights} }
+    if (!modern.value) error.value=label('请先升级服务端再保存，当前修改不会提交。','Upgrade the server to save these changes.')
     if (mode === 'report' && policy.value) {
-      if (result.policy.revision !== policy.value.revision) {
+      if(!modern.value) return
+      if (p.revision !== policy.value.revision || base.value!==actualBase) {
         conflict.value = true
         error.value = label('策略已在其他地方修改，请在调度设置中刷新。','Policy changed elsewhere. Refresh the routing settings.')
-      } else if (!conflict.value) error.value = ''
+      } else if (modern.value && !conflict.value) error.value = ''
+      return
+    }
+    const check = sent ?? uncertain.value
+    if (modern.value) emit('synced',p.enabled,p.strategy,actualBase)
+    if (check && (!modern.value || result.policy.revision !== check.revision+1 || !policyMatches(check,result.policy) || (check.enabled && actualBase!==check.primary))) {
+      uncertain.value=undefined
+      conflict.value=true
+      error.value=label('服务端结果与草稿不一致。修改已保留，请核对服务端版本并刷新。','Server result differs from the draft. Check the server version and refresh.')
       return
     }
     available.value = result.available
-    const p = { ...result.policy, sticky_minutes: result.policy.sticky_minutes ?? defaultStickyMinutes }
+    base.value=actualBase
+    priorBase.value=p.primary
+    repaired.value=false
     original.value = p.enabled
-    const primary = props.apiKey.group_id ?? 0
-    const ids = p.groups ?? []
-    const compatible = new Set(eligibleGroups(props.groups,primary).map(g => g.id))
-    p.groups = ids.filter(id => compatible.has(id))
-    missing.value = ids.length !== p.groups.length
-    conflict.value = p.enabled && p.primary !== primary
-    if (conflict.value) error.value = label('基础组已变更，请关闭弹框并刷新密钥列表。','Base group changed. Close and reload the key list.')
-    p.primary = primary
-    if (compatible.has(primary) && !p.groups.includes(primary)) p.groups.unshift(primary)
+    if (!p.enabled) {p.primary=actualBase;p.groups=actualBase?[actualBase]:[]}
+    conflict.value = false
     baseline.value = JSON.stringify(p)
     if (mode==='open' && props.initial && !original.value && available.value) p.enabled = true
     policy.value = p
-    if (write) {
+    uncertain.value=undefined
+    if (check) {
       message.value = label('策略已保存','Saved')
       emit('saved',p.enabled,p.strategy)
     }
   } catch (e) {
     const status = (e as {status?:number})?.status
-    if (write) conflict.value = true
+    if (write) {
+      conflict.value = true
+      if (status !== 409 && policy.value) uncertain.value = policyPayload(policy.value)
+    }
     error.value = status === 409 ? label('策略已在其他地方修改。请刷新后重新编辑。','Policy changed elsewhere. Refresh before editing.')
       : write ? label('无法确认保存结果。修改已保留，请刷新核对。','Could not confirm the save. Your draft is intact. Refresh to verify.')
       : label('读取失败，请重试。','Could not load. Retry.')

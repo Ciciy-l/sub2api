@@ -35,6 +35,9 @@ var addSettings string
 //go:embed 005.sql
 var addSmartKeys string
 
+//go:embed 006.sql
+var addSmartReceipts string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -44,7 +47,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(721930224); CREATE SCHEMA IF NOT EXISTS leyia; CREATE TABLE IF NOT EXISTS leyia.migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz DEFAULT now())"); err != nil {
 		return err
 	}
-	for i, script := range []string{migration, addAttempts, addUpstream, addSettings, addSmartKeys} {
+	for i, script := range []string{migration, addAttempts, addUpstream, addSettings, addSmartKeys, addSmartReceipts} {
 		version := i + 1
 		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
 		var got string

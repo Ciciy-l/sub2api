@@ -62,6 +62,9 @@ func (e *Engine) aggregate(parent context.Context) {
 }
 
 type Event struct {
+	// Set only for explicit conversation identifiers. Never exposed to clients.
+	Conversation string `json:"-"`
+	From         int64  `json:"from,omitempty"`
 	// Selection and completion may straddle a policy change. Keep the
 	// selected policy's duration and revision local to this request.
 	stickyTTL      time.Duration
@@ -113,7 +116,7 @@ func (e *Engine) Select(p Policy, ev Event, all []Candidate, ready func(int64) b
 		ev.Reason = p.Strategy
 		if i > 0 {
 			ev.Reason = "failover"
-		} else if c.ID == pin && p.Strategy != "cost" {
+		} else if c.ID == pin {
 			ev.Reason = "sticky"
 		} else if c.Metric.Good+c.Metric.Bad == 0 && p.Strategy != "cost" {
 			ev.Reason = "cold"
@@ -144,7 +147,7 @@ func (e *Engine) record(ctx context.Context) {
 			return
 		case v := <-e.events:
 			c, stop := context.WithTimeout(ctx, 500*time.Millisecond)
-			_, err := e.db.ExecContext(c, `INSERT INTO leyia.routing_logs(user_id,key_id,group_id,model,strategy,reason,status,effective_rate,request_ref,relative_saving) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, v.User, v.Key, v.Group, v.Model, v.Strategy, v.Reason, v.Status, v.Rate, v.Ref, v.Saving)
+			_, err := e.db.ExecContext(c, `INSERT INTO leyia.routing_logs(user_id,key_id,group_id,model,strategy,reason,status,effective_rate,request_ref,relative_saving,session_tag) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''))`, v.User, v.Key, v.Group, v.Model, v.Strategy, v.Reason, v.Status, v.Rate, v.Ref, v.Saving, v.Conversation)
 			stop()
 			if err != nil && ctx.Err() == nil {
 				log.Printf("leyia smart: log unavailable (%T)", err)
@@ -192,17 +195,38 @@ func (e *Engine) Report(ctx context.Context, user, key int64) (Report, error) {
 		total /= float64(r.Compared)
 		r.Savings = &total
 	}
-	list, err := e.db.QueryContext(ctx, `SELECT group_id,created_at,model,strategy,reason,status,effective_rate,relative_saving FROM leyia.routing_logs WHERE user_id=$1 AND key_id=$2 AND created_at>=now()-interval '24 hours' ORDER BY created_at DESC LIMIT 30`, user, key)
+	list, err := e.db.QueryContext(ctx, `SELECT group_id,created_at,model,strategy,reason,status,effective_rate,relative_saving,COALESCE(session_tag,'') FROM leyia.routing_logs WHERE user_id=$1 AND key_id=$2 AND created_at>=now()-interval '24 hours' ORDER BY created_at DESC,id DESC LIMIT 30`, user, key)
 	if err != nil {
 		return r, err
 	}
 	defer func() { _ = list.Close() }()
 	for list.Next() {
 		var v Event
-		if err = list.Scan(&v.Group, &v.Time, &v.Model, &v.Strategy, &v.Reason, &v.Status, &v.Rate, &v.Saving); err != nil {
+		if err = list.Scan(&v.Group, &v.Time, &v.Model, &v.Strategy, &v.Reason, &v.Status, &v.Rate, &v.Saving, &v.Conversation); err != nil {
 			return r, err
 		}
 		r.Recent = append(r.Recent, v)
 	}
+	markChanges(r.Recent)
 	return r, list.Err()
+}
+
+// Rows are newest first, scoped to one owner and one key. Only completed
+// successes with an explicit conversation can establish or change a group.
+func markChanges(events []Event) {
+	type stream struct{ tag, model string }
+	last := make(map[stream]int64)
+	for i := len(events) - 1; i >= 0; i-- {
+		v := &events[i]
+		tag := v.Conversation
+		v.Conversation = ""
+		if tag == "" || v.Status < 200 || v.Status >= 300 {
+			continue
+		}
+		k := stream{tag, v.Model}
+		if prev := last[k]; prev != 0 && prev != v.Group {
+			v.From = prev
+		}
+		last[k] = v.Group
+	}
 }

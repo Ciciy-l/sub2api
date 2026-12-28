@@ -62,9 +62,9 @@ const messages: Record<string, string> = {
   'keys.usage': 'Usage',
 }
 
-const smartIndex = vi.hoisted(() => vi.fn())
+const {smartIndex,smartDetail,smartReceipt} = vi.hoisted(() => ({smartIndex:vi.fn(),smartDetail:vi.fn(),smartReceipt:vi.fn()}))
 vi.mock('@/api/smartKeys', async (original) => ({
-  ...await original<typeof import('@/api/smartKeys')>(), smartIndex,
+  ...await original<typeof import('@/api/smartKeys')>(), smartIndex,smartDetail,smartReceipt,
 }))
 
 vi.mock('@/api', () => ({
@@ -284,6 +284,7 @@ describe('user KeysView column settings', () => {
   beforeEach(() => {
     localStorage.clear()
 
+    sessionStorage.clear();smartReceipt.mockReset();smartDetail.mockReset()
     smartIndex.mockReset().mockResolvedValue({available:false,active:{}})
     listKeys.mockReset()
     updateKey.mockReset()
@@ -674,7 +675,7 @@ describe('user KeysView column settings', () => {
 
     const smartGroups = [1,2,3].map(id => ({...availableGroups[0],id,status:'active',name:'Group '+id}))
     it('uses the same inline entry label in both modes', async()=>{
-      smartIndex.mockResolvedValue({available:true,active:{2:'cost'}})
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{2:'cost'}})
       listKeys.mockResolvedValue({items:[1,2].map(id=>({...createApiKey(),id,group_id:id,group:smartGroups[id-1]})),total:2,page:1,pages:1})
       const wrapper=await mountView()
       const cells=wrapper.findAll('[data-testid="key-group-cell"]')
@@ -688,7 +689,7 @@ describe('user KeysView column settings', () => {
       expect(cells[1].get('[aria-haspopup="dialog"]').attributes('aria-label')).toContain('on')
     })
     it('creates a smart key from multiple picks without first picking an ordinary group', async()=>{
-      smartIndex.mockResolvedValue({available:true,active:{}})
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
       getAvailableGroups.mockResolvedValue(smartGroups)
       const w=await openCreate()
       await w.get('[data-tour="key-form-name"]').setValue('Smart demo')
@@ -711,7 +712,7 @@ describe('user KeysView column settings', () => {
       expect(args[8]).toMatchObject({primary:1,groups:[2,1],enabled:true,allow_higher:false,sticky:true,sticky_minutes:10})
     })
     it('does not send smart choices after returning to regular mode',async()=>{
-      smartIndex.mockResolvedValue({available:true,active:{}})
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
       getAvailableGroups.mockResolvedValue(smartGroups)
       const w=await openCreate()
       await w.get('[data-tour="key-form-name"]').setValue('Plain demo')
@@ -724,6 +725,30 @@ describe('user KeysView column settings', () => {
       expect(args[1]).toBe(3);expect(args).toHaveLength(8)
     })
 
+    it('keeps operation identity when receipt and verification both time out',async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      vi.mocked(keysAPI.create).mockRejectedValue({status:0});smartReceipt.mockRejectedValue({status:0})
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Retry')
+      await w.get('[data-testid=smart-create] [role=switch]').trigger('click')
+      for(const id of [1,2]) await w.get('[data-group="'+id+'"]').trigger('click')
+      await w.findAll('button').find(b=>b.text()==='Speed')!.trigger('click')
+      for(const i of [1,2]) {await w.get('#key-form').trigger('submit');await flushPromises();expect(keysAPI.create).toHaveBeenCalledTimes(i)}
+      const [a,b]=vi.mocked(keysAPI.create).mock.calls
+      expect(a[9]).toBeTruthy();expect(b[9]).toEqual(a[9]);expect(a[8]).toMatchObject({strategy:'speed',allow_higher:true})
+      expect(showSuccess).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem('leyia:smart-create:1')).toBe(a[9])
+    })
+    it('leaves a new draft untouched after a late success for a closed dialog',async()=>{
+      let finish!:(k:ApiKey)=>void
+      vi.mocked(keysAPI.create).mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+      const w=await openCreate();await groupSelect(w).vm.$emit('update:modelValue',1)
+      await w.get('#key-form').trigger('submit');await w.get('[data-test="close-dialog"]').trigger('click')
+      await w.get('[data-tour="keys-create-btn"]').trigger('click');await w.get('[data-tour="key-form-name"]').setValue('New draft')
+      finish(createApiKey());await flushPromises()
+      expect((w.get('[data-tour="key-form-name"]').element as HTMLInputElement).value).toBe('New draft')
+    })
     it('classifies all configured platforms and retains the complete table filter', async () => {
       const wrapper = await openCreate()
       expect(wrapper.findAll('input[name="key-provider"]')).toHaveLength(4)

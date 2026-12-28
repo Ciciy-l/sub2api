@@ -41,6 +41,14 @@ for i in {1..50};do if [[ $(sql -c 'SELECT count(*) FROM usage_logs') == 3 ]];th
 [[ $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=1') == $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=2') ]]
 echo 'Smart key isolation, billing and pre-send failover passed.'
 
+# Simulate a binding change by an administrator. This runs only on the fresh lab.
+[[ $(sql -c "SELECT count(*) FROM api_keys WHERE name='Lost receipt'") == 2 ]]
+sql -c 'UPDATE api_keys SET group_id=33 WHERE id=1'
+docker exec -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.cjs"
+[[ $(sql -c 'SELECT group_id FROM api_keys WHERE id=1') == 32 ]]
+sql -c 'UPDATE api_keys SET group_id=NULL WHERE id=1'
+docker exec -e UNBOUND=1 -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.cjs"
+[[ $(sql -c 'SELECT group_id FROM api_keys WHERE id=1') == 32 ]]
 # Full policy lookup unavailable: membership remains authoritative.
 for fault in join migration; do
 docker stop -t 10 "$n-app" >/dev/null

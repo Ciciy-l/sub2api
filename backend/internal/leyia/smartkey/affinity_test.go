@@ -3,6 +3,7 @@ package smartkey
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -150,5 +151,77 @@ func TestSmartBaseGroupOnlyBreaksTies(t *testing.T) {
 	all[1].Price = 2
 	if Rank(p, all, 2)[0].ID != 1 {
 		t.Fatal("base or affinity bypassed lowest price")
+	}
+}
+
+func TestCostAffinityTieGuard(t *testing.T) {
+	p := configured()
+	candidates := []Candidate{{ID: 1, Price: 1}, {ID: 2, Price: 1}}
+	if Rank(p, candidates, 1)[0].ID != 1 {
+		t.Fatal("price tie lost the session")
+	}
+	candidates[0].Price = 1.0000000001
+	if Rank(p, candidates, 1)[0].ID != 2 {
+		t.Fatal("affinity exceeded minimum")
+	}
+}
+
+func TestSmartPinBound(t *testing.T) {
+	e := &Engine{state: state{pins: map[string]pin{}, breakers: map[bucket]breaker{}}}
+	now := time.Now()
+	touch := func(k string) { e.observe(Event{Group: 2, Session: k, Status: 200, stickyTTL: 5 * time.Minute}, now) }
+	for i := 0; i < maxPins; i++ {
+		touch(fmt.Sprint(i))
+	}
+	touch("0")
+	touch("new")
+	if len(e.pins) != maxPins || e.pinOrder.Len() != maxPins || e.pinned("new", 0, now) != 2 || e.pinned("0", 0, now) != 2 || e.pinned("1", 0, now) != 0 {
+		t.Fatal("cache limit or eviction")
+	}
+}
+
+func TestSmartSessionChangeSample(t *testing.T) {
+	// In insertion order: A/B interleave, a different model, no ID, a
+	// failed attempt, same-group retry, then one real move and a return.
+	events := []Event{}
+	add := func(tag, model string, group int64, status int) {
+		events = append([]Event{{Conversation: tag, Model: model, Group: group, Status: status}}, events...)
+	}
+	add("a", "m", 1, 200)
+	add("b", "m", 2, 200)
+	add("a", "m", 1, 200)
+	add("b", "m", 2, 200)
+	add("a", "other", 2, 200)
+	add("", "m", 2, 200)
+	add("a", "m", 2, 500)
+	add("a", "m", 1, 200)
+	add("a", "m", 2, 200)
+	add("a", "m", 1, 200)
+	markChanges(events)
+	for i, v := range events {
+		want := map[int]int64{0: 2, 1: 1}[i]
+		if v.From != want || v.Conversation != "" {
+			t.Fatalf("unexpected link at %d: %v", i, v.From)
+		}
+	}
+}
+
+func TestSmartPriceBoundaries(t *testing.T) {
+	p := configured()
+	p.AllowHigher = false
+	p.Strategy = "speed"
+	for _, price := range []float64{0, 1e-20, 1} {
+		all := []Candidate{{ID: 1, Price: price}, {ID: 2, Price: math.Nextafter(price, math.Inf(1)), Metric: Metric{Good: 99, TPS: 500}}}
+		if got := Rank(p, all, 2); len(got) != 1 || got[0].ID != 1 {
+			t.Fatal("protected price escaped", price)
+		}
+	}
+	p.AllowHigher = true
+	if got := Rank(p, pool(), 0); got[0].ID != 3 {
+		t.Fatal("fastest eligible group was filtered")
+	}
+	p.MaxRate = .35
+	if got := Rank(p, pool(), 3); len(got) != 1 || got[0].ID != 1 {
+		t.Fatal("cap bypass")
 	}
 }

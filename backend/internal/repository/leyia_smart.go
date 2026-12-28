@@ -55,5 +55,15 @@ func (r *apiKeyRepository) CreateSmart(ctx context.Context, k *service.APIKey, p
 	if _, err = client.ExecContext(ctx, `INSERT INTO leyia.smart_key_groups(key_id,group_id) SELECT $1,unnest($2::bigint[])`, k.ID, pq.Array(groups)); err != nil {
 		return err
 	}
+	if receipt, ok := smartkey.ReceiptFrom(ctx); ok {
+		// The key, policy and receipt either commit together or all roll back.
+		result, err := client.ExecContext(ctx, `INSERT INTO leyia.smart_creations(user_id,request_id,body_hash,key_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, k.UserID, receipt.ID, receipt.Hash, k.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return smartkey.ErrConflict
+		}
+	}
 	return tx.Commit()
 }

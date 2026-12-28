@@ -67,8 +67,9 @@ export async function create(
   quota?: number,
   expiresInDays?: number,
   rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
-  smartPolicy?: SmartPolicy
-): Promise<ApiKey> {
+  smartPolicy?: SmartPolicy,
+  operation?: string
+) {
   const payload: CreateApiKeyRequest & {smart_policy?: SmartPolicy} = { name }
   if (smartPolicy) payload.smart_policy = smartPolicy
   if (groupId !== undefined) {
@@ -99,6 +100,11 @@ export async function create(
     payload.rate_limit_7d = rateLimitData.rate_limit_7d
   }
 
+  if (smartPolicy && operation) {
+    const { data } = await apiClient.post<{id:number;contract:number}>('/keys/smart/create', { ...payload, smart_request_id:operation })
+    if (data?.contract !== 2 || !Number.isSafeInteger(data.id)) throw new Error('Missing creation receipt')
+    return { ...data, name }
+  }
   const { data } = await apiClient.post<ApiKey>('/keys', payload)
   return data
 }

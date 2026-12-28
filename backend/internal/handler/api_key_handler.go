@@ -33,14 +33,15 @@ func NewAPIKeyHandler(apiKeyService *service.APIKeyService) *APIKeyHandler {
 
 // CreateAPIKeyRequest represents the create API key request payload
 type CreateAPIKeyRequest struct {
-	Smart         *smartkey.Policy `json:"smart_policy,omitempty"`
-	Name          string           `json:"name" binding:"required"`
-	GroupID       *int64           `json:"group_id"`        // nullable
-	CustomKey     *string          `json:"custom_key"`      // 可选的自定义key
-	IPWhitelist   []string         `json:"ip_whitelist"`    // IP 白名单
-	IPBlacklist   []string         `json:"ip_blacklist"`    // IP 黑名单
-	Quota         *float64         `json:"quota"`           // 配额限制 (USD)
-	ExpiresInDays *int             `json:"expires_in_days"` // 过期天数
+	SmartRequestID string           `json:"smart_request_id,omitempty"`
+	Smart          *smartkey.Policy `json:"smart_policy,omitempty"`
+	Name           string           `json:"name" binding:"required"`
+	GroupID        *int64           `json:"group_id"`        // nullable
+	CustomKey      *string          `json:"custom_key"`      // 可选的自定义key
+	IPWhitelist    []string         `json:"ip_whitelist"`    // IP 白名单
+	IPBlacklist    []string         `json:"ip_blacklist"`    // IP 黑名单
+	Quota          *float64         `json:"quota"`           // 配额限制 (USD)
+	ExpiresInDays  *int             `json:"expires_in_days"` // 过期天数
 
 	// Rate limit fields (0 = unlimited)
 	RateLimit5h *float64 `json:"rate_limit_5h"`
@@ -220,6 +221,10 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 		svcReq.RateLimit7d = *req.RateLimit7d
 	}
 
+	if req.SmartRequestID != "" || strings.HasSuffix(c.FullPath(), "/smart/create") {
+		h.createSmartOnce(c, subject.UserID, req, svcReq)
+		return
+	}
 	executeUserIdempotentJSON(c, "user.api_keys.create", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		key, err := h.apiKeyService.Create(ctx, subject.UserID, svcReq)
 		if err != nil {

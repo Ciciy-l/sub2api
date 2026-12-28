@@ -84,6 +84,9 @@ func RegisterUserRoutes(
 		{
 			keys.GET("", h.APIKey.List)
 			keys.GET("/smart", h.APIKey.SmartKeyIndex)
+			keys.GET("/smart/receipt", h.APIKey.SmartReceipt)
+			keys.POST("/smart/create", h.APIKey.Create)
+			keys.PUT("/:id/smart/v2", h.APIKey.SmartKey)
 			keys.GET("/:id/smart", h.APIKey.SmartKey)
 			keys.PUT("/:id/smart", h.APIKey.SmartKey)
 			keys.GET("/:id", h.APIKey.GetByID)

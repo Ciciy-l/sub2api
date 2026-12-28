@@ -218,3 +218,51 @@ func (s *APIKeyService) createKeyWithPolicy(ctx context.Context, key *APIKey, p 
 	}
 	return e.Create(ctx, key.UserID, *p, func() (int64, error) { err := writer.CreateSmart(ctx, key, *p); return key.ID, err })
 }
+
+// A v2 edit may change the ordinary binding as part of the same transaction.
+// Revalidate the caller's current catalogue, including active subscriptions.
+func (s *APIKeyService) SaveSmartPolicy(ctx context.Context, e *smartkey.Engine, key *APIKey, p smartkey.Policy, expected *int64) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	var current int64
+	if key.GroupID != nil {
+		current = *key.GroupID
+	}
+	move := p.Enabled && p.Primary != current
+	if move && expected == nil {
+		return smartkey.ErrConflict
+	}
+	if (move || !p.Enabled) && current != 0 {
+		groups, err := s.GetAvailableGroups(ctx, key.UserID)
+		if err != nil {
+			return err
+		}
+		var source, target *Group
+		for i := range groups {
+			g := &groups[i]
+			if g.ID == current {
+				source = g
+			}
+			if g.ID == p.Primary {
+				target = g
+			}
+		}
+		if source == nil || !source.IsActive() || (move && !SmartCompatible(source, target)) {
+			return smartkey.ErrInvalid
+		}
+	}
+	proposed := *key
+	if move {
+		proposed.GroupID = &p.Primary
+	}
+	if err := s.ValidateSmartPolicy(ctx, &proposed, p); err != nil {
+		return err
+	}
+	// Even a legacy disable must check that the owner/group have not changed.
+	err := e.SaveChecked(ctx, key.UserID, key.ID, p, current, expected != nil)
+	if move || !p.Enabled {
+		s.InvalidateAuthCacheByKey(ctx, key.Key)
+	}
+	return err
+}

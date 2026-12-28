@@ -21,17 +21,17 @@ export interface SmartReport {
   compared: number
   savings: number | null
   shares: {group: number; count: number}[]
-  recent: {time: string; group: number; status: number; model: string; reason: string; strategy: Strategy; rate: number; saving: number | null}[]
+  recent: {from?: number; time: string; group: number; status: number; model: string; reason: string; strategy: Strategy; rate: number; saving: number | null}[]
 }
-interface SmartResult { policy: SmartPolicy; available: boolean; report: SmartReport }
+export interface SmartResult { contract?: number; base_group_id?: number; policy: SmartPolicy; available: boolean; report: SmartReport }
 export async function smartIndex(ids: number[], signal: AbortSignal) {
   const params = new URLSearchParams()
   ids.forEach(id => params.append('id', String(id)))
-  return (await apiClient.get<{available: boolean; active: Record<number, Strategy>}>('/keys/smart', { params, signal })).data
+  return (await apiClient.get<{contract?: number; available: boolean; active: Record<number, Strategy>}>('/keys/smart', { params, signal })).data
 }
-export async function smartDetail(id: number, policy?: SmartPolicy) {
+export async function smartDetail(id: number, policy?: SmartPolicy, expected?: number) {
   const route = '/keys/' + id + '/smart'
-  return (policy ? await apiClient.put<SmartResult>(route, { policy }) : await apiClient.get<SmartResult>(route)).data
+  return (policy ? await apiClient.put<SmartResult>(route + '/v2', {policy, expected_group:expected}) : await apiClient.get<SmartResult>(route)).data
 }
 
 export function newSmartPolicy(primary: number): SmartPolicy {
@@ -71,17 +71,23 @@ export function validPolicy(p: SmartPolicy, groups: Group[]) {
   return p.groups.length >= 2 && p.groups.length <= 8 && p.groups.includes(p.primary) && new Set(p.groups).size === p.groups.length && p.groups.every(id => ids.has(id)) && Number.isFinite(p.max_rate) && p.max_rate >= 0 && p.max_rate <= 100000 && (p.strategy !== 'custom' || validWeights(p))
 }
 
-// The API returns at most 30 decisions for one key, newest first. The oldest
-// visible decision has no predecessor, even when it reports a failover.
+// A change is linked on the server. Legacy rows contain no trustworthy session.
 export function groupChanges(recent: SmartReport['recent']) {
-  return recent.flatMap((entry, index) => {
-    const previous = recent[index + 1]
-    return previous && previous.group !== entry.group ? [{ ...entry, from: previous.group }] : []
-  })
+  return recent.flatMap(row => row.from && row.from !== row.group && row.status >= 200 && row.status < 300
+    ? [{...row, from:row.from}] : [])
 }
 
-// Before creation the first selection supplies the required ordinary group.
-// A saved key's group cannot be changed by the policy endpoint.
+// Compare semantic values, not the database order of the candidate set.
+export function policyMatches(sent: SmartPolicy, saved: SmartPolicy) {
+  if (sent.enabled !== saved.enabled) return false
+  if (!sent.enabled) return true
+  return sent.primary === saved.primary && sent.sticky === saved.sticky &&
+    sent.sticky_minutes === saved.sticky_minutes && sent.strategy === saved.strategy &&
+    sent.allow_higher === saved.allow_higher && sent.max_rate === saved.max_rate &&
+    sent.groups.length === saved.groups?.length && sent.groups.every(id => saved.groups.includes(id)) &&
+    (['cost','health','speed'] as const).every(k => sent.weights[k] === saved.weights?.[k])
+}
+
 export function toggleCandidate(p: SmartPolicy, id: number, creating: boolean) {
   if (!creating && id === p.primary) return p
   const selected = p.groups.includes(id)
@@ -89,4 +95,10 @@ export function toggleCandidate(p: SmartPolicy, id: number, creating: boolean) {
   const groups = selected ? p.groups.filter(g => g !== id) : [...p.groups, id]
   const primary = groups.includes(p.primary) ? p.primary : (groups[0] ?? 0)
   return { ...p, groups, primary }
+}
+
+export async function smartReceipt(operation: string) {
+  const {data} = await apiClient.get<{contract:number;id:number}>('/keys/smart/receipt', {params:{operation}})
+  if (data.contract !== 2 || !Number.isSafeInteger(data.id)) throw new Error('Invalid smart receipt')
+  return data.id
 }

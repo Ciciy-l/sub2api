@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -42,6 +44,26 @@ func smartSession(c *gin.Context, body []byte, key int64, model string) string {
 		if value != "" && len(value) <= 512 {
 			return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", key, model, value))))
 		}
+	}
+	return ""
+}
+
+// A process-local pseudonym, not a credential or a user identifier. We cannot
+// infer a conversation from a shared prompt cache or a metadata.user_id.
+var conversationSalt = func() (s [32]byte) { rand.Read(s[:]); return }()
+
+func smartConversation(c *gin.Context, key int64, model string) string {
+	for _, header := range []string{"conversation_id", "session_id", "x-session-id"} {
+		values := c.Request.Header.Values(header)
+		if len(values) == 0 {
+			continue
+		}
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" || len(values[0]) > 512 {
+			return ""
+		}
+		mac := hmac.New(sha256.New, conversationSalt[:])
+		fmt.Fprintf(mac, "%d:%d:%s:%s:%s", key, len(model), model, header, values[0])
+		return fmt.Sprintf("%x", mac.Sum(nil))
 	}
 	return ""
 }
@@ -96,7 +118,7 @@ func routeSmart(c *gin.Context, s *service.APIKeyService, subs *service.Subscrip
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 	defer cancel()
 	rid, _ := ctx.Value(ctxkey.ClientRequestID).(string)
-	event := smartkey.Event{Ref: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s", k.ID, rid)))), Key: k.ID, User: k.UserID, Model: model, Session: smartSession(c, body, k.ID, model)}
+	event := smartkey.Event{Ref: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s", k.ID, rid)))), Key: k.ID, User: k.UserID, Model: model, Session: smartSession(c, body, k.ID, model), Conversation: smartConversation(c, k.ID, model)}
 	effort := gjson.GetBytes(body, "reasoning.effort").String()
 	if effort == "" {
 		effort = gjson.GetBytes(body, "reasoning_effort").String()

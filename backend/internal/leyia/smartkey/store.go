@@ -218,7 +218,7 @@ func (e *Engine) Read(ctx context.Context, user, key int64) (Policy, error) {
 	return p, p.Validate()
 }
 
-func (e *Engine) Save(ctx context.Context, user, key int64, p Policy) error {
+func (e *Engine) SaveChecked(ctx context.Context, user, key int64, p Policy, expected int64, modern bool) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -232,12 +232,54 @@ func (e *Engine) Save(ctx context.Context, user, key int64, p Policy) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var primary int64
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(group_id,0) FROM public.api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR SHARE`, key, user).Scan(&primary)
-	if err != nil || p.Enabled && primary != p.Primary {
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(group_id,0) FROM public.api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`, key, user).Scan(&primary)
+	if err != nil || primary != expected {
 		return ErrConflict
 	}
+	if p.Enabled {
+		var enabled bool
+		if err = tx.QueryRowContext(ctx, `SELECT (value->>'enabled')::boolean FROM leyia.settings WHERE name='smart_keys' FOR SHARE`).Scan(&enabled); err != nil || !enabled {
+			return ErrUnavailable
+		}
+	}
+	if p.Revision > 0 {
+		var old []byte
+		var prior Policy
+		if err = tx.QueryRowContext(ctx, `SELECT policy FROM leyia.smart_keys WHERE key_id=$1 AND user_id=$2 AND revision=$3 FOR UPDATE`, key, user, p.Revision).Scan(&old); err != nil {
+			return ErrConflict
+		}
+		if err = json.Unmarshal(old, &prior); err != nil {
+			return err
+		}
+		if p.StickyMinutes == nil {
+			p.StickyMinutes = prior.StickyMinutes
+		}
+		if !modern && p.Enabled && prior.Enabled && (!prior.AllowHigher && p.AllowHigher || prior.MaxRate > 0 && (p.MaxRate == 0 || p.MaxRate > prior.MaxRate)) {
+			return ErrConflict
+		}
+	}
 	if !p.Enabled {
+		if primary != 0 {
+			if err = lockBinding(ctx, tx, user, primary); err != nil {
+				return err
+			}
+		}
 		p = defaultPolicy(p.Revision)
+	} else if p.Primary != primary {
+		if !modern {
+			return ErrConflict
+		}
+		// Only the normal binding changes. Never rewrite quotas, limits or usage.
+		if err = lockBinding(ctx, tx, user, p.Primary); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE public.api_keys SET group_id=$1,updated_at=now() WHERE id=$2 AND user_id=$3 AND coalesce(group_id,0)=$4 AND deleted_at IS NULL`, p.Primary, key, user, primary)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return ErrConflict
+		}
 	}
 	groups := p.Groups
 	p.Groups = nil
@@ -346,4 +388,23 @@ func guardSnapshot(ctx context.Context, db *sql.DB) (*snapshot, error) {
 		snap.keys[id] = Policy{Enabled: true}
 	}
 	return snap, rows.Err()
+}
+
+func lockBinding(ctx context.Context, tx *sql.Tx, user, group int64) error {
+	var exclusive, restricted bool
+	var kind string
+	err := tx.QueryRowContext(ctx, `SELECT g.subscription_type,g.is_exclusive,u.restrict_public_groups FROM public.groups g CROSS JOIN public.users u WHERE g.id=$1 AND u.id=$2 AND g.status='active' AND u.status='active' AND g.deleted_at IS NULL AND u.deleted_at IS NULL FOR SHARE OF g,u`, group, user).Scan(&kind, &exclusive, &restricted)
+	if err != nil {
+		return ErrConflict
+	}
+	var one int
+	if kind == "subscription" {
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM public.user_subscriptions WHERE user_id=$1 AND group_id=$2 AND status='active' AND deleted_at IS NULL AND expires_at>now() FOR SHARE`, user, group).Scan(&one)
+	} else if exclusive || restricted {
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM public.user_allowed_groups WHERE user_id=$1 AND group_id=$2 FOR SHARE`, user, group).Scan(&one)
+	}
+	if err != nil {
+		return ErrConflict
+	}
+	return nil
 }

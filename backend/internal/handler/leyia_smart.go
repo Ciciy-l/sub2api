@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
@@ -39,19 +40,32 @@ func (h *APIKeyHandler) SmartKey(c *gin.Context) {
 		response.Error(c, 503, "Smart keys unavailable")
 		return
 	}
+	var current int64
+	if key.GroupID != nil {
+		current = *key.GroupID
+	}
 	if c.Request.Method == http.MethodPut {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
 		var input struct {
-			Policy *smartkey.Policy `json:"policy"`
+			Expected *int64           `json:"expected_group"`
+			Policy   *smartkey.Policy `json:"policy"`
 		}
 		if c.ShouldBindJSON(&input) != nil || input.Policy == nil {
 			response.Error(c, 400, "Invalid policy")
 			return
 		}
 		p := *input.Policy
-		err = h.apiKeyService.ValidateSmartPolicy(ctx, key, p)
-		if err == nil {
-			err = e.Save(ctx, user, id, p)
+		if strings.HasSuffix(c.FullPath(), "/v2") != (input.Expected != nil) {
+			response.Error(c, 400, "Expected group required")
+			return
+		}
+		if input.Expected != nil && *input.Expected != current {
+			response.Error(c, 409, "Group changed. Reload first.")
+			return
+		}
+		err = h.apiKeyService.SaveSmartPolicy(ctx, e, key, p, input.Expected)
+		if err == nil && p.Enabled {
+			current = p.Primary
 		}
 		switch {
 		case errors.Is(err, smartkey.ErrInvalid):
@@ -75,7 +89,7 @@ func (h *APIKeyHandler) SmartKey(c *gin.Context) {
 		response.Error(c, 503, "Report unavailable")
 		return
 	}
-	response.Success(c, gin.H{"available": control.Enabled, "policy": p, "report": report})
+	response.Success(c, gin.H{"available": control.Enabled, "contract": 2, "base_group_id": current, "policy": p, "report": report})
 }
 
 func (h *APIKeyHandler) SmartKeyIndex(c *gin.Context) {
@@ -101,5 +115,5 @@ func (h *APIKeyHandler) SmartKeyIndex(c *gin.Context) {
 			active[k] = p.Strategy
 		}
 	}
-	response.Success(c, gin.H{"available": control.Enabled, "active": active})
+	response.Success(c, gin.H{"available": control.Enabled, "contract": 2, "active": active})
 }

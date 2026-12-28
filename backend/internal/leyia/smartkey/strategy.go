@@ -2,6 +2,7 @@
 package smartkey
 
 import (
+	"container/list"
 	"errors"
 	"math"
 	"slices"
@@ -155,9 +156,9 @@ func Rank(p Policy, all []Candidate, pinned int64) []Candidate {
 		return a.ID == p.Primary && b.ID != p.Primary
 	})
 	// Preserve an eligible session within five points. Never override a price guard.
-	if p.Sticky && pinned != 0 && (p.Strategy != "cost" || (len(ranked) > 0 && ranked[0].ID == pinned)) {
+	if p.Sticky && pinned != 0 && len(ranked) > 0 {
 		for i, c := range ranked {
-			if c.ID == pinned && ranked[0].score-c.score <= 5 {
+			if c.ID == pinned && ranked[0].score-c.score <= 5 && (p.Strategy != "cost" || c.Price == ranked[0].Price) {
 				copy(ranked[1:i+1], ranked[:i])
 				ranked[0] = c
 				break
@@ -175,11 +176,16 @@ type breaker struct {
 	failures    int
 	until, last time.Time
 }
+
+const maxPins = 20000
+
 type pin struct {
+	entry        *list.Element
 	id, revision int64
 	until        time.Time
 }
 type state struct {
+	pinOrder list.List
 	mu       sync.Mutex
 	breakers map[bucket]breaker
 	pins     map[string]pin
@@ -224,17 +230,20 @@ func (s *state) observe(ev Event, now time.Time) {
 		if exists && previous.revision > ev.policyRevision {
 			return
 		}
-		if !exists && len(s.pins) >= 20000 {
-			for k, v := range s.pins {
-				if !now.Before(v.until) {
-					delete(s.pins, k)
-				}
+		// One queue entry per session. Under pressure, replace the least
+		// recently successful session instead of scanning the entire map.
+		entry := previous.entry
+		if exists {
+			s.pinOrder.MoveToBack(entry)
+		} else {
+			if len(s.pins) >= maxPins {
+				first := s.pinOrder.Front()
+				delete(s.pins, first.Value.(string))
+				s.pinOrder.Remove(first)
 			}
-			if len(s.pins) >= 20000 {
-				return
-			}
+			entry = s.pinOrder.PushBack(ev.Session)
 		}
-		s.pins[ev.Session] = pin{id: ev.Group, revision: ev.policyRevision, until: now.Add(ev.stickyTTL)}
+		s.pins[ev.Session] = pin{entry: entry, id: ev.Group, revision: ev.policyRevision, until: now.Add(ev.stickyTTL)}
 		return
 	}
 	if status < 500 || status == 501 {

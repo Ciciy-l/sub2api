@@ -13,8 +13,11 @@ export GIT_AUTHOR_NAME=Preflight GIT_AUTHOR_EMAIL=check@example.invalid GIT_COMM
 # Replay the complete shipped delta, including CI, UI and installer changes.
 # The release version is intentionally reviewed separately on every upgrade.
 git diff --name-only "$up" "$tip" > "$d/paths"
-git diff --binary "$up" "$tip" -- . ':(exclude)backend/cmd/server/VERSION' > "$d/patch"
-echo 'Review release metadata separately: backend/cmd/server/VERSION'
+# Only descriptive metadata is reviewed outside the patch. Executable
+# workflows, packaging logic, the asset matrix and source remain blocking.
+paths=(. ':(exclude)backend/cmd/server/VERSION' ':(exclude)FORK_OPERATIONS.md' ':(exclude).github/release-tools/README.md')
+git diff --binary "$up" "$tip" -- "${paths[@]}" > "$d/patch"
+echo 'Review VERSION, FORK_OPERATIONS.md and release-tools/README.md separately'
 trial_apply(){
  git read-tree "$1" || return 2
  if ! git apply --cached --check "$d/patch";then return 2;fi
@@ -22,7 +25,7 @@ trial_apply(){
  git write-tree
 }
 trial=$(trial_apply "$up")
-git diff --quiet "$trial" "$tip" -- . ':(exclude)backend/cmd/server/VERSION' || { echo 'Base mismatch';exit 1; }
+git diff --quiet "$trial" "$tip" -- "${paths[@]}" || { echo 'Base mismatch';exit 1; }
 synthetic(){
  git read-tree "$up"
  blob=$(printf '%s\n' 'Synthetic forward check' |git hash-object -w --stdin)
@@ -35,6 +38,9 @@ if [[ $# == 1 && $1 == --self-test ]];then
  git read-tree "$trial"
  git update-index --add --cacheinfo "100644,$(git rev-parse "$target:synthetic-forward.txt"),synthetic-forward.txt"
  test "$(git write-tree)" = "$expected"
+ for meta in backend/cmd/server/VERSION FORK_OPERATIONS.md .github/release-tools/README.md; do
+   trial_apply "$(synthetic "$meta")" >/dev/null
+ done
  bad=$(synthetic backend/internal/pkg/httputil/body.go)
  if trial_apply "$bad" 2>"$d/error";then echo 'Missed conflict';exit 1;fi
  grep -q 'body.go' "$d/error"

@@ -30,3 +30,20 @@ python -m pip install -r .github/release-tools/requirements-release.txt
 python -m unittest discover -s .github/release-tools -p 'test_release_matrix.py'
 bash -n .github/release-tools/release-images.sh
 ```
+
+### Leyia release checks
+
+Use the numeric stable upstream tag and record its peeled commit. Update the
+pinned upstream SHA in the forward preflight after porting a new baseline.
+For same-base revisions, increment the numeric Leyia suffix. A dry run from
+release/vX.Y.Z-leyia.N checks the branch against VERSION. Publication accepts
+only a matching tag on the selected commit. Additional provenance fields may
+be present, but the SHA, version, platform, archive name and digest must match.
+Review VERSION, FORK_OPERATIONS.md and this README separately. The preflight
+still checks executable scripts, workflows, source files and asset definitions.
+
+Test upgrades from the previous release against the actual latest API on a
+disposable installation. Verify the archive and checksums, restart the worker,
+compare its hash with the package, and exercise backup rollback. A new updater
+cannot change the code already running on an older installation. Record the
+failed stage and check write permissions, mounts and connectivity before retrying.

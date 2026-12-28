@@ -55,8 +55,11 @@ def plan(args):
     if args.dry_run:
         version = VERSION_FILE.read_text().strip()
         tag = 'v' + version
+        branch = args.ref.removeprefix('refs/heads/')
+        if branch.startswith('release/v') and branch != 'release/' + tag:
+            raise ValueError('release branch must match the committed VERSION')
     else:
-        tag = args.ref
+        tag = args.ref.removeprefix('refs/tags/')
         version = tag.removeprefix('v')
         if not tag.startswith('v') or not VERSION_RE.fullmatch(version):
             raise ValueError('publishing requires a v-prefixed release version tag')
@@ -136,8 +139,9 @@ def verify(args):
         manifest_name = f"manifest-{target['goos']}-{target['goarch']}.json"
         expected.update((name, manifest_name))
         manifest = json.loads((directory / manifest_name).read_text())
-        if manifest != {'sha': args.sha, 'version': args.version, 'target': target,
-                        'archive': name, 'sha256': sha256(directory / name)}:
+        required = {'sha': args.sha, 'version': args.version, 'target': target,
+                    'archive': name, 'sha256': sha256(directory / name)}
+        if not isinstance(manifest, dict) or any(manifest.get(k) != v for k, v in required.items()):
             raise ValueError(f'build provenance or checksum mismatch: {name}')
     if {p.name for p in directory.iterdir()} != expected:
         raise ValueError('missing or unexpected release artifacts')

@@ -416,8 +416,8 @@ func TestUpdateServicePerformUpdateRejectsUnverifiedBinaryAndPreservesCurrent(t 
 			release: &GitHubRelease{
 				TagName: "v0.2.0",
 				Assets: []GitHubAsset{
-					{Name: archiveName, BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/" + archiveName},
-					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/checksums.txt"},
+					{Name: archiveName, BrowserDownloadURL: "https://github.com/Ciciy-l/sub2api/releases/download/v0.2.0/" + archiveName},
+					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Ciciy-l/sub2api/releases/download/v0.2.0/checksums.txt"},
 				},
 			},
 		},
@@ -457,8 +457,8 @@ func TestUpdateServicePerformUpdateAndImmediateRollbackUsesCanonicalExePath(t *t
 			release: &GitHubRelease{
 				TagName: "v0.2.0",
 				Assets: []GitHubAsset{
-					{Name: archiveName, BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/" + archiveName},
-					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Wei-Shaw/sub2api/releases/download/v0.2.0/checksums.txt"},
+					{Name: archiveName, BrowserDownloadURL: "https://github.com/Ciciy-l/sub2api/releases/download/v0.2.0/" + archiveName},
+					{Name: "checksums.txt", BrowserDownloadURL: "https://github.com/Ciciy-l/sub2api/releases/download/v0.2.0/checksums.txt"},
 				},
 			},
 		},

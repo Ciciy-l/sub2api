@@ -121,6 +121,32 @@ class ReleaseMatrixTest(unittest.TestCase):
             self.assertEqual(binary.read_bytes(), b'fixture')
             self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
 
+    def test_leyia_release_refs_and_metadata(self):
+        version = '9.8.7-leyia.12'
+        release.VERSION_FILE.write_text(version + '\n')
+        args = argparse.Namespace(ref='refs/tags/v' + version, dry_run=False,
+                                  simple=False, allow_version_mismatch=False)
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
+            release.plan(args)
+            args.ref = 'refs/heads/release/v' + version
+            with self.assertRaisesRegex(ValueError, 'version tag'):
+                release.plan(args)
+            args.dry_run = True
+            release.plan(args)
+            args.ref = 'release/v9.8.7-leyia.13'
+            with self.assertRaisesRegex(ValueError, 'release branch'):
+                release.plan(args)
+        artifacts = self.fixture_artifacts(True)
+        f = next(Path('release-input').glob('manifest-*.json'))
+        obj = json.loads(f.read_text())
+        obj['build_url'] = 'https://example.invalid/build'
+        f.write_text(json.dumps(obj))
+        release.verify(artifacts)
+        obj['sha'] = '0' * 40
+        f.write_text(json.dumps(obj))
+        with self.assertRaises(ValueError):
+            release.verify(artifacts)
+
     def test_tag_push_requires_committed_version_to_match_tag(self):
         release.VERSION_FILE.write_text('9.8.6\n')
         args = argparse.Namespace(ref='v9.8.7', dry_run=False, simple=False, allow_version_mismatch=False)

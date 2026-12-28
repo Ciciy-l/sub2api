@@ -656,7 +656,7 @@ const GITHUB_REPO = 'Wei-Shaw/sub2api'
 // Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
 const DOCKER_IMAGE = 'weishaw/sub2api'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   version?: string
@@ -752,6 +752,26 @@ async function refreshVersion(force = true) {
   await appStore.fetchVersion(force)
 }
 
+function updateFailureText(error: unknown, fallback: string) {
+  const err = error as { reason?: string; response?: { data?: { reason?: string; message?: string } }; message?: string }
+  const data = err.response?.data ?? err
+  const messages: Record<string, string> = {
+    UPDATE_METADATA: '无法刷新 GitHub 发布信息，请检查网络和 API 限额。',
+    UPDATE_ASSET: '找不到与当前平台匹配的唯一升级包和校验文件。',
+    UPDATE_PATH: '无法定位当前程序，请检查安装路径。',
+    UPDATE_STAGING: '无法创建升级临时目录，请检查程序目录写权限、只读挂载和磁盘空间。',
+    UPDATE_DOWNLOAD: '升级包下载失败，请检查服务器到 GitHub 发布资源的连接。',
+    UPDATE_CHECKSUM: '校验文件获取失败或升级包校验不通过，已停止安装。',
+    UPDATE_EXTRACT: '升级包解压失败，请检查磁盘空间。',
+    UPDATE_VERIFY: '新版程序未通过架构或可执行性检查。',
+    UPDATE_INSTALL: '程序替换失败，请检查目录权限和文件挂载方式。',
+    UPDATE_RESTORE: '替换和自动恢复均失败，重启前请先核对程序与备份。',
+    UPDATE_ROLLBACK: '无法恢复程序，请检查本地备份是否可用。'
+  }
+  if (locale.value.startsWith('zh') && data.reason && messages[data.reason]) return messages[data.reason]
+  return data.message || err.message || fallback
+}
+
 async function handleUpdate() {
   if (updating.value) return
 
@@ -767,8 +787,7 @@ async function handleUpdate() {
     // Clear version cache to reflect update completed
     appStore.clearVersionCache()
   } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    updateError.value = err.response?.data?.message || err.message || t('version.updateFailed')
+    updateError.value = updateFailureText(error, t('version.updateFailed'))
   } finally {
     updating.value = false
   }
@@ -842,8 +861,7 @@ async function handleRollback() {
     // Clear version cache so the next check reflects the rolled-back version
     appStore.clearVersionCache()
   } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    rollbackError.value = err.response?.data?.message || err.message || t('version.rollbackFailed')
+    rollbackError.value = updateFailureText(error, t('version.rollbackFailed'))
   } finally {
     rollingBack.value = false
   }

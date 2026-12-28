@@ -116,31 +116,36 @@ func (r *apiKeyRepository) writeLockedBinding(ctx context.Context, c *dbent.Clie
 	if current != *fields.ExpectedUserGroup || key.GroupID == nil {
 		return conflict
 	}
+	fields.ExpectedUserGroup = nil
+	// Legacy forms echo the original group even for a rename. Only after
+	// locking and matching the owner and binding may we treat it as omitted.
+	if *key.GroupID == current {
+		fields.GroupID = false
+		return r.updateFields(ctx, key, fields)
+	}
+	unavailable := infraerrors.ServiceUnavailable("SMART_BINDING_UNAVAILABLE", "Cannot verify smart key membership. No changes were saved. Retry the group change later.")
 	var table, ledger bool
 	if err = read(`SELECT to_regclass('leyia.smart_keys') IS NOT NULL,to_regclass('leyia.migrations') IS NOT NULL`, nil, &table, &ledger); err != nil {
-		return err
+		return unavailable
 	}
 	if table {
 		var enabled bool
-		var owner, primary int64
-		err = read(`SELECT enabled,user_id,COALESCE((policy->>'primary')::bigint,0) FROM leyia.smart_keys WHERE key_id=$1 FOR SHARE`, []any{key.ID}, &enabled, &owner, &primary)
+		err = read(`SELECT enabled FROM leyia.smart_keys WHERE key_id=$1 FOR SHARE`, []any{key.ID}, &enabled)
 		if err != nil && err != sql.ErrNoRows {
-			return err
+			return unavailable
 		}
-		if enabled && (owner != key.UserID || primary != current || *key.GroupID != current) {
+		// Any enabled policy blocks a real move through the ordinary form.
+		if enabled {
 			return conflict
 		}
 	} else if ledger {
 		var installed bool
 		if err = read(`SELECT EXISTS(SELECT FROM leyia.migrations WHERE version=5)`, nil, &installed); err != nil {
-			return err
+			return unavailable
 		}
 		if installed {
-			return smartkey.ErrUnavailable
+			return unavailable
 		}
 	}
-	// An unchanged group never needs to be written back, even for an old form.
-	fields.GroupID = *key.GroupID != current
-	fields.ExpectedUserGroup = nil
 	return r.updateFields(ctx, key, fields)
 }

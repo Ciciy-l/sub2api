@@ -30,7 +30,11 @@ async function main(){
  assert.ok(ids.every(x=>x.id===ids[0].id && !('key' in x)))
  assert.notEqual(ids[0].id,lost.id)
  await request(createPath,user,'POST',{...concurrent,name:'Different payload'},409)
- const receipt='/api/v1/keys/smart/receipt?operation='+op
+ const legacyLookup='/api/v1/keys/smart/receipt?operation='+op
+ // Older drafts accepted any 200 response as proof of the current content.
+ await request(legacyLookup,user,'GET',null,409)
+ await request(legacyLookup+'&intent=verify',user,'GET',null,409)
+ const receipt=legacyLookup+'&intent=lookup'
  assert.equal((await request(receipt,user)).id,ids[0].id)
  await request(receipt,admin,'GET',null,404)
  // A GET is informational. A lost response must be verified with the exact

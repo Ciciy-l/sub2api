@@ -102,7 +102,7 @@ export async function smartReceipt(operation: string, snapshot?: CreateApiKeyReq
   const path = '/keys/smart/receipt'
   const { data } = snapshot
     ? await apiClient.post<Receipt>(path, { ...snapshot, smart_request_id:operation })
-    : await apiClient.get<Receipt>(path, {params:{operation}})
+    : await apiClient.get<Receipt>(path, { params: { operation, intent: 'lookup' } })
   if (data.contract !== 2 || !Number.isSafeInteger(data.id) || data.id <= 0 || (snapshot && data.verified !== true)) {
     throw new Error('Unverified smart receipt')
   }

@@ -60,6 +60,10 @@ docker exec -e RACE=1 -i "$n-mock" node - < "$root/internal/leyia/smartkey/testd
 wait "$holder"
 [[ $(sql -c "SELECT a.group_id=(k.policy->>'primary')::bigint FROM api_keys a JOIN leyia.smart_keys k ON k.key_id=a.id WHERE a.id=1") == t ]]
 echo 'Legacy group update cannot overwrite a concurrent smart move.'
+sql -c 'ALTER TABLE leyia.smart_keys RENAME TO inaccessible_policies'
+docker exec -e MISSING_POLICY=1 -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.cjs"
+sql -c 'ALTER TABLE leyia.inaccessible_policies RENAME TO smart_keys'
+echo 'Missing policies: same-group edit accepted, actual move refused.'
 # Full policy lookup unavailable: membership remains authoritative.
 for fault in join migration; do
 docker stop -t 10 "$n-app" >/dev/null

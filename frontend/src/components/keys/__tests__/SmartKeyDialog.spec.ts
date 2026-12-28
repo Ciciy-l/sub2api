@@ -16,6 +16,23 @@ function render(){
 }
 describe('Smart key editor',()=>{
   beforeEach(() => { smartDetail.mockReset() })
+  it('focuses keep editing first and restores the draft control on cancellation', async () => {
+    smartDetail.mockResolvedValueOnce(result())
+    const w=render()
+    document.body.appendChild(w.element)
+    try {
+      await flushPromises()
+      const duration = w.get('[data-testid=sticky-duration]').findAll('button')[1]
+      ;(duration.element as HTMLElement).focus()
+      await duration.trigger('click')
+      await w.get('.btn-secondary').trigger('click');await flushPromises()
+      expect(document.activeElement?.textContent?.trim()).toBe('继续编辑')
+      await w.get('.btn-secondary').trigger('click');await flushPromises()
+      expect(document.activeElement).toBe(duration.element)
+      expect(w.emitted('close')).toBeUndefined()
+      expect(smartDetail).toHaveBeenCalledTimes(1)
+    } finally { w.unmount() }
+  })
   it('allows explicit recovery after the owner group moved without an automatic write',async()=>{
     const data=result()
     data.policy.primary=2

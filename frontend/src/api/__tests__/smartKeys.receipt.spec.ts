@@ -31,5 +31,6 @@ describe('smart creation recovery', () => {
     expect(client.get).not.toHaveBeenCalled()
     client.get.mockResolvedValue({ data: { id: 21, contract: 2 } })
     await expect(smartReceipt(operation)).resolves.toBe(21)
+    expect(client.get).toHaveBeenCalledWith('/keys/smart/receipt', { params: { operation, intent: 'lookup' } })
   })
 })

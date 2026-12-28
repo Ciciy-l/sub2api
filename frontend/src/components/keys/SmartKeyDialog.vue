@@ -49,7 +49,7 @@
       <div class="flex w-full flex-wrap items-center justify-end gap-2">
         <template v-if="confirm">
           <span class="hint mr-auto" role="alert">{{ label('放弃未保存的修改？','Discard unsaved changes?') }}</span>
-          <button type="button" class="btn btn-secondary" @click="confirm = null">{{ label('继续编辑','Keep editing') }}</button>
+          <button ref="keepButton" type="button" class="btn btn-secondary" @click="keepEditing">{{ label('继续编辑','Keep editing') }}</button>
           <button type="button" class="btn btn-primary" @click="discard">{{ label('放弃修改','Discard') }}</button>
         </template>
         <template v-else>
@@ -145,6 +145,22 @@ const error = ref('')
 const conflict = ref(false)
 const uncertain = ref<SmartPolicy>()
 const confirm = ref<'close'|'refresh'|null>(null)
+const keepButton = ref<HTMLButtonElement>()
+let returnFocus: HTMLElement | null = null
+function askDiscard(action: 'close'|'refresh') {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  confirm.value = action
+  nextTick(() => keepButton.value?.focus({ preventScroll: true }))
+}
+function keepEditing() {
+  const previous = returnFocus
+  returnFocus = null
+  confirm.value = null
+  nextTick(() => {
+    if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true })
+    if (document.activeElement === document.body) closeButton.value?.focus({ preventScroll: true })
+  })
+}
 const dirty = computed(() => !!policy.value && (repaired.value || JSON.stringify(policy.value) !== baseline.value))
 const valid = computed(() => {
   const p = policy.value
@@ -153,17 +169,18 @@ const valid = computed(() => {
 })
 function close() {
   if (busy.value) return
-  if (confirm.value) { confirm.value = null; return }
-  if (dirty.value) confirm.value = 'close'
+  if (confirm.value) return keepEditing()
+  if (dirty.value) askDiscard('close')
   else emit('close')
 }
 function refresh() {
   if (tab.value) return sync('report')
-  if (dirty.value && !uncertain.value) confirm.value = 'refresh'
+  if (dirty.value && !uncertain.value) askDiscard('refresh')
   else return sync('load')
 }
 function discard() {
   const choice = confirm.value
+  returnFocus = null
   confirm.value = null
   if (choice === 'close') emit('close')
   else if (choice === 'refresh') void sync('load')

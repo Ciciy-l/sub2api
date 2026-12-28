@@ -7,6 +7,15 @@ const ctrl='/api/v1/admin/settings/leyia/smart-keys',key='/api/v1/keys/1/smart',
 async function main(){
  const user=await login('fixture'),other=await login('full')
  const read=()=>request(key,user)
+ if(process.env.MISSING_POLICY){
+   const edit=(body,status=200)=>request('/api/v1/keys/2',user,'PUT',body,status)
+   await edit({name:'No group'})
+   await edit({name:'Same group',group_id:32})
+   await edit({name:'Must not apply',group_id:31},503)
+   const after=await request('/api/v1/keys/2',user)
+   assert.equal(after.group_id,32);assert.equal(after.name,'Same group')
+   return
+ }
  if(process.env.RACE){
    const entry=await read()
    const move=request(key+'/v2',user,'PUT',{expected_group:32,policy:{...entry.policy,primary:31}})

@@ -38,7 +38,7 @@ func (h *APIKeyHandler) SmartReceipt(c *gin.Context) {
 		response.Unauthorized(c, "Authentication required")
 		return
 	}
-	// The original GET identifies an operation, never verifies a draft. The
+	// An explicit GET identifies an operation, never verifies a draft. The
 	// read-only POST verifies every field using the same canonical encoding
 	// as creation. No credential, payload or digest is returned to the caller.
 	if c.Request.Method == http.MethodPost {
@@ -56,6 +56,12 @@ func (h *APIKeyHandler) SmartReceipt(c *gin.Context) {
 		if !serveSmartReceipt(c, subject.UserID, r) {
 			response.Error(c, 404, "No receipt yet")
 		}
+		return
+	}
+	// Older pages treated any successful lookup as confirmation of an
+	// edited draft, even when verified=false. Never return an ID to them.
+	if intent := c.QueryArray("intent"); len(intent) != 1 || intent[0] != "lookup" {
+		response.Error(c, http.StatusConflict, "Refresh the page to check the original creation. The current draft has not been verified.")
 		return
 	}
 	id := c.Query("operation")

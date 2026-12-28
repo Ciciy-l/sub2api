@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -47,4 +49,40 @@ func TestLeyiaUpdateReadRetry(t *testing.T) {
 	_, status := infraerrors.ToHTTP(updateFailure("STAGING", &os.PathError{Op: "mkdir", Path: "private-dir", Err: err}))
 	require.Equal(t, "UPDATE_STAGING", status.Reason)
 	require.NotContains(t, status.Message, "private-dir")
+}
+
+func TestLeyiaUpdateDirectoryPreflight(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "sub2api")
+	for _, p := range []string{path, path + ".backup"} {
+		require.NoError(t, os.WriteFile(p, []byte(p), 0600))
+	}
+	d, err := preflightUpdate(path)
+	require.NoError(t, err)
+	require.Equal(t, parent, filepath.Dir(d))
+	require.NoError(t, os.Remove(d))
+	entries, err := os.ReadDir(parent)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	for _, p := range []string{path, path + ".backup"} {
+		data, e := os.ReadFile(p)
+		require.NoError(t, e)
+		require.Equal(t, p, string(data))
+	}
+	for _, cause := range []error{os.ErrPermission, syscall.EROFS, syscall.ENOSPC} {
+		code, status := infraerrors.ToHTTP(updateStorageError(&os.PathError{Path: path, Err: cause, Op: "mkdir"}))
+		require.Equal(t, 409, code)
+		require.NotContains(t, status.Message, parent)
+		if cause == syscall.ENOSPC {
+			require.Equal(t, "UPDATE_DISK_FULL", status.Reason)
+		} else {
+			require.Equal(t, "UPDATE_DIRECTORY_READ_ONLY", status.Reason)
+		}
+	}
+}
+func TestLeyiaUpdateMountedPath(t *testing.T) {
+	const info = "42 17 0:33 /app /app rw - overlay overlay rw\n43 17 0:2 /file /a\\040b/sub2api ro - ext4 /dev/x ro\n44 17 0:3 /file /app/other.backup rw - ext4 /dev/x rw"
+	require.True(t, updateFileMounted(info, "/a b/sub2api"))
+	require.True(t, updateFileMounted(info, "/app/other"))
+	require.False(t, updateFileMounted(info, "/app/sub2api"))
 }

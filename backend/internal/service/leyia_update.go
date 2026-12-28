@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -44,6 +45,77 @@ func updateFailure(stage string, err error) error {
 		message += " Request timed out."
 	}
 	return infraerrors.InternalServer("UPDATE_"+stage, message).WithCause(err)
+}
+
+// Exercise the real service account and filesystem. Never chmod or rename
+// either installed file during preflight. Mount info is optional on Linux.
+func preflightUpdate(exePath string) (string, error) {
+	if runtime.GOOS == "linux" {
+		if data, err := os.ReadFile("/proc/self/mountinfo"); err == nil && updateFileMounted(string(data), exePath) {
+			return "", infraerrors.Conflict("UPDATE_FILE_MOUNTED", "The executable or its backup is mounted separately. Update the container image instead.")
+		}
+	}
+	parent := filepath.Dir(exePath)
+	dir, err := os.MkdirTemp(parent, ".sub2api-update-*")
+	if err != nil {
+		return "", updateStorageError(err)
+	}
+	if err = probeUpdateDirectory(parent, dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", updateStorageError(err)
+	}
+	return dir, nil
+}
+
+func updateStorageError(err error) error {
+	switch {
+	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
+		return infraerrors.Conflict("UPDATE_DIRECTORY_READ_ONLY", "The service cannot write or rename files in its install directory. Check directory permissions or a read-only mount.")
+	case errors.Is(err, syscall.ENOSPC):
+		return infraerrors.Conflict("UPDATE_DISK_FULL", "Insufficient space to stage the update.")
+	default:
+		return updateFailure("STAGING", err)
+	}
+}
+
+func probeUpdateDirectory(parent, dir string) error {
+	f, err := os.CreateTemp(parent, ".sub2api-probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer func() { _ = os.Remove(name) }()
+	_, writeErr := f.WriteString("update preflight")
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	probe := filepath.Join(dir, "probe")
+	if err = os.Rename(name, probe); err != nil {
+		return err
+	}
+	if err = os.Chmod(probe, 0755); err != nil {
+		return err
+	}
+	return os.Remove(probe)
+}
+
+func updateFileMounted(info, path string) bool {
+	unescape := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
+	for _, line := range strings.Split(info, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		mount := unescape.Replace(fields[4])
+		if mount == path || mount == path+".backup" {
+			return true
+		}
+	}
+	return false
 }
 
 // Downloads may be retried once before any executable is touched. Never

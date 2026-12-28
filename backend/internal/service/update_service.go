@@ -201,13 +201,9 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, version string, 
 		return updateFailure("PATH", fmt.Errorf("failed to get executable path: %w", err))
 	}
 
-	exeDir := filepath.Dir(exePath)
-
-	// Create temp directory in the SAME directory as executable
-	// This ensures os.Rename is atomic (same filesystem)
-	tempDir, err := os.MkdirTemp(exeDir, ".sub2api-update-*")
+	tempDir, err := preflightUpdate(exePath)
 	if err != nil {
-		return updateFailure("STAGING", fmt.Errorf("failed to create temp dir: %w", err))
+		return err
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 

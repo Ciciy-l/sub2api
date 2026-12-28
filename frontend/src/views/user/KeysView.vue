@@ -155,22 +155,17 @@
           </template>
 
           <template #cell-group="{ row }">
-            <button v-if="(smartAvailable || activeSmart[row.id]) && row.group_id" type="button"
-              class="mb-1 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium"
-              :class="activeSmart[row.id] ? 'border-primary-400 text-primary-600 dark:text-primary-300' : 'border-gray-200 text-gray-500 dark:border-gray-600 dark:text-gray-400'"
-              @click="showSmart(row)">
-              <span v-if="activeSmart[row.id]" class="h-1.5 w-1.5 rounded-full bg-primary-500"></span>
-              {{ activeSmart[row.id] ? (smartCN ? '智能密钥' : 'Smart key') : (smartCN ? '智能选组' : 'Smart routing') }}
-            </button>
-            <div class="group/dropdown relative">
+            <div class="relative inline-flex w-full items-center justify-between gap-3 whitespace-nowrap" data-testid="key-group-cell">
               <button
+                type="button"
                 :ref="(el) => setGroupButtonRef(row.id, el)"
                 @click="activeSmart[row.id] ? showSmart(row) : openGroupSelector(row)"
-                class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
-                :title="t('keys.clickToChangeGroup')"
+                class="inline-flex min-h-8 min-w-0 max-w-60 items-center gap-1 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-700"
+                :title="activeSmart[row.id] ? (smartCN ? '管理智能密钥' : 'Manage smart key') : t('keys.clickToChangeGroup')"
               >
                 <GroupBadge
                   v-if="row.group"
+                  class="min-w-0"
                   :name="row.group.name"
                   :platform="row.group.platform"
                   :subscription-type="row.group.subscription_type"
@@ -184,21 +179,9 @@
                 <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
                   t('keys.noGroup')
                 }}</span>
-                <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
-                <svg
-                  class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                  stroke-width="2"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    d="M8.25 15L12 18.75 15.75 15m-7.5-6L12 5.25 15.75 9"
-                  />
-                </svg>
+                <Icon v-if="!activeSmart[row.id]" name="chevronDown" size="xs" class="shrink-0 text-gray-400" />
               </button>
+              <SmartKeyButton v-if="(smartAvailable || activeSmart[row.id]) && row.group_id" :active="!!activeSmart[row.id]" @click="showSmart(row)" />
             </div>
           </template>
 
@@ -484,7 +467,7 @@
       </template>
     </TablePageLayout>
 
-    <SmartKeyDialog v-if="smartTarget" :key="smartTarget.id" :api-key="smartTarget" :groups="groups" :rates="userGroupRates" :initial="smartInitial" @close="smartTarget = undefined" @saved="loadApiKeys" />
+    <SmartKeyDialog v-if="smartTarget" :key="smartTarget.id" :api-key="smartTarget" :groups="groups" :rates="userGroupRates" :initial="smartInitial" @close="smartTarget = undefined" @saved="smartSaved" @edit-group="editBaseGroup" />
     <!-- Create/Edit Modal -->
     <BaseDialog
       :show="(showCreateModal || showEditModal) && !smartTarget"
@@ -553,7 +536,22 @@
           </p>
         </fieldset>
 
-        <div>
+        <section v-if="!showEditModal && (smartAvailable || createSmart)" class="space-y-3" data-testid="smart-create">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-semibold">{{ smartCN ? '智能密钥' : 'Smart key' }}</h4>
+              <p class="mt-1 text-xs leading-5 text-[var(--leyia-quiet)]">
+                <template v-if="!smartAvailable || !createGroups.length">{{ smartCN ? '需要至少两个同平台、同计费类型的可用分组。' : 'Requires at least two compatible groups.' }}</template>
+                <template v-else-if="createSmart">{{ smartCN ? '适用于 HTTP 文本和流式对话，图片、语音和 WebSocket 请使用普通密钥。' : 'For HTTP text chats and streams. Use a regular key for images, audio and WebSockets.' }}</template>
+                <template v-else>{{ smartCN ? '开启后可在多个分组间自动调度。' : 'Route requests across multiple groups.' }}</template>
+              </p>
+            </div>
+            <SmartSwitch v-model="createSmart" :label="smartCN ? '启用智能密钥' : 'Enable smart key'" :disabled="submitting || (!createSmart && (!createGroups.length || !smartAvailable))" />
+          </div>
+          <SmartPolicyFields v-if="createSmart && smartDraft" v-model="smartDraft" creating :groups="createGroups" :rates="userGroupRates" />
+        </section>
+
+        <div v-if="!createSmart">
           <label class="input-label" for="key-form-group">{{ t('keys.groupLabel') }}</label>
           <Select
             :key="showEditModal ? 'edit' : createProvider"
@@ -601,22 +599,9 @@
           </Select>
         </div>
 
-        <section v-if="!showEditModal && smartAvailable && formData.group_id" class="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold">{{ smartCN ? '密钥模式' : 'Key mode' }}</span>
-            <div class="flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-dark-700">
-              <button v-for="option in [false,true]" :key="String(option)" type="button" class="rounded-md px-3 py-1.5 disabled:opacity-50" :class="createSmart === option ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-800 dark:text-primary-300' : ''" :aria-pressed="createSmart === option" :disabled="option && !canConfigure" @click="createSmart = option">{{ option ? (smartCN ? '智能密钥' : 'Smart') : (smartCN ? '普通密钥' : 'Regular') }}</button>
-            </div>
-          </div>
-          <p v-if="!canConfigure" class="text-xs text-gray-500">{{ smartCN ? '智能模式需要至少两个同平台、同计费类型的可用分组。' : 'Smart routing needs two compatible groups.' }}</p>
-          <template v-if="createSmart && smartDraft">
-            <p class="text-xs leading-5 text-gray-500">{{ smartCN ? '支持 HTTP 文本和流式对话。切换主组会重置候选与策略。' : 'For HTTP text and streaming. Changing the primary resets the policy.' }}</p>
-            <SmartPolicyFields v-model="smartDraft" :groups="groups" :rates="userGroupRates" />
-          </template>
-        </section>
         <section v-if="showEditModal && selectedKey && (editSmart || (smartAvailable && canConfigure))" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gray-50 p-3 text-sm dark:bg-dark-700">
-          <span class="max-w-xs text-xs leading-5 text-gray-500 dark:text-gray-400">{{ editSmart ? (smartCN ? '智能选组已开启。更换主组前请先关闭智能选组。' : 'Disable routing before changing the primary.') : (smartCN ? '策略独立保存，使用当前已保存的分组。' : 'Routing uses the saved primary group.') }}</span>
-          <button type="button" class="btn btn-secondary btn-sm" :disabled="selectedKey.group_id !== formData.group_id" @click="showSmart(selectedKey, !editSmart)">{{ editSmart ? (smartCN ? '编辑智能策略' : 'Edit routing') : (smartCN ? '启用智能选组' : 'Enable routing') }}</button>
+          <span class="max-w-xs text-xs leading-5 text-gray-500 dark:text-gray-400">{{ editSmart ? (smartCN ? '更换基础组前，请先关闭智能密钥并保存。' : 'Disable routing before changing the primary.') : (smartCN ? '策略独立保存，使用当前已保存的分组。' : 'Routing uses the saved primary group.') }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="selectedKey.group_id !== formData.group_id" @click="showSmart(selectedKey, !editSmart)">{{ editSmart ? (smartCN ? '管理智能密钥' : 'Edit routing') : (smartCN ? '启用智能密钥' : 'Enable routing') }}</button>
         </section>
         <!-- Custom Key Section (only for create) -->
         <div v-if="!showEditModal" class="space-y-3">
@@ -1224,8 +1209,10 @@
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
+import SmartKeyButton from '@/components/keys/SmartKeyButton.vue'
+import SmartSwitch from '@/components/keys/SmartSwitch.vue'
 import SmartKeyDialog from '@/components/keys/SmartKeyDialog.vue'
-import { smartIndex, newSmartPolicy, eligibleGroups, validPolicy, type Strategy, type SmartPolicy } from '@/api/smartKeys'
+import { smartIndex, newSmartPolicy, eligibleGroups, creatableGroups, policyPayload, validPolicy, type Strategy, type SmartPolicy } from '@/api/smartKeys'
 import SmartPolicyFields from '@/components/keys/SmartPolicyFields.vue'
 const { t, locale } = useI18n()
 const smartCN = computed(() => locale?.value?.startsWith('zh'))
@@ -1238,6 +1225,19 @@ const smartInitial = ref(false)
 function showSmart(key: ApiKey, initial = false) {
   smartTarget.value = key
   smartInitial.value = initial
+}
+function smartSaved(enabled: boolean, strategy: Strategy) {
+  const key = smartTarget.value
+  if (!key) return
+  if (enabled) activeSmart.value[key.id] = strategy
+  else delete activeSmart.value[key.id]
+  void loadApiKeys()
+}
+function editBaseGroup() {
+  const key = smartTarget.value
+  if (!key || activeSmart.value[key.id]) return
+  smartTarget.value = undefined
+  if (!showEditModal.value) editKey(key)
 }
 import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -1527,10 +1527,15 @@ const statusOptions = computed(() => [
 
 const editSmart = computed(() => showEditModal.value && !!selectedKey.value && !!activeSmart.value[selectedKey.value.id])
 const canConfigure = computed(() => eligibleGroups(groups.value, formData.value.group_id).length >= 2)
-const readyToCreate = computed(() => !createSmart.value || !!(smartAvailable.value && smartDraft.value && smartDraft.value.primary === formData.value.group_id && validPolicy(smartDraft.value, groups.value)))
-watch([createSmart, () => formData.value.group_id], ([enabled, primary]) => {
-  if (!enabled || !primary) { smartDraft.value = undefined; return }
-  if (smartDraft.value?.primary !== primary) smartDraft.value = newSmartPolicy(primary)
+const createGroups = computed(() => {
+  const pool = groups.value.filter(g => getKeyGroupProvider(g.platform) === createProvider.value)
+  return creatableGroups(pool)
+})
+const readyToCreate = computed(() => !createSmart.value || !!(smartAvailable.value && smartDraft.value && validPolicy(smartDraft.value, createGroups.value)))
+watch(createSmart, enabled => {
+  if (!enabled) { smartDraft.value = undefined; return }
+  const picked = createGroups.value.find(g => g.id === formData.value.group_id)
+  smartDraft.value = newSmartPolicy(picked?.id ?? 0)
 }, { flush: 'sync' })
 const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
   if (key.status === 'quota_exhausted' || key.status === 'expired') {
@@ -1601,6 +1606,7 @@ const formGroupOptions = computed(() => showEditModal.value
 
 const selectCreateProvider = (provider: KeyGroupProvider) => {
   if (createProvider.value === provider) return
+  createSmart.value = false
   createProvider.value = provider
   formData.value.group_id = null
 }
@@ -1873,8 +1879,9 @@ const confirmDelete = (key: ApiKey) => {
 
 const handleSubmit = async () => {
   if (submitting.value || !readyToCreate.value) return
-  // Validate group_id is required
-  if (formData.value.group_id === null) {
+  // Keep the ordinary draft separate, even when smart candidates change.
+  const groupId = createSmart.value && smartDraft.value ? smartDraft.value.primary : formData.value.group_id
+  if (groupId === null) {
     appStore.showError(t('keys.groupRequired'))
     return
   }
@@ -1931,7 +1938,7 @@ const handleSubmit = async () => {
     if (showEditModal.value && selectedKey.value) {
       const updates: UpdateApiKeyRequest = {
         name: formData.value.name,
-        group_id: formData.value.group_id,
+        group_id: groupId,
         ip_whitelist: ipWhitelist,
         ip_blacklist: ipBlacklist,
         quota: quota,
@@ -1949,14 +1956,14 @@ const handleSubmit = async () => {
       const customKey = formData.value.use_custom_key ? formData.value.custom_key : undefined
       await keysAPI.create(
         formData.value.name,
-        formData.value.group_id,
+        groupId,
         customKey,
         ipWhitelist,
         ipBlacklist,
         quota,
         expiresInDays,
         rateLimitData,
-        ...(createSmart.value && smartDraft.value ? [smartDraft.value] : [])
+        ...(createSmart.value && smartDraft.value ? [policyPayload(smartDraft.value)] : [])
       )
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded

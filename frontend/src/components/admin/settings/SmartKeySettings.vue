@@ -1,11 +1,14 @@
 <template>
   <section class="card mt-5 space-y-3 p-5" data-testid="smart-key-admin">
     <h3 class="font-semibold">{{ cn ? '智能密钥' : 'Smart keys' }}</h3>
-    <p class="text-sm text-gray-500 dark:text-gray-400">{{ cn ? '允许用户在同平台、同计费类型分组之间自动选组。关闭后已启用的智能密钥暂停推理，用户可自行改回普通密钥。选组记录保留 30 天。' : 'Allow routing across compatible groups. Pausing stops smart inference until users switch back to regular keys. Decisions are kept for 30 days.' }}</p>
+    <p class="text-sm text-gray-500 dark:text-gray-400">{{ cn ? '允许用户在同平台、同计费类型分组之间自动选组。关闭后已启用的智能密钥暂停推理，用户可自行改回普通密钥。请求记录保留 30 天。' : 'Allow routing across compatible groups. Pausing stops smart inference until users switch back to regular keys. Decisions are kept for 30 days.' }}</p>
     <div class="flex flex-wrap items-center gap-3">
-      <label v-if="saved" class="mr-auto flex items-center gap-2 text-sm"><input v-model="enabled" type="checkbox" :disabled="busy" />{{ cn ? '启用智能选组' : 'Enable smart routing' }}</label>
-      <span role="status" class="text-sm" :class="error ? 'text-red-500' : 'text-gray-500'">{{ message }}</span>
-      <button type="button" class="btn btn-secondary" :disabled="busy" @click="sync(false)">{{ cn ? '重新加载' : 'Reload' }}</button>
+      <div v-if="saved" class="mr-auto flex items-center gap-3 text-sm">
+        <SmartSwitch v-model="enabled" :disabled="busy" :label="cn ? '启用智能密钥' : 'Enable smart keys'" />
+        {{ cn ? '启用智能密钥' : 'Enable smart keys' }}
+      </div>
+      <span role="status" class="text-sm" :class="error ? 'text-red-500' : 'text-gray-500'">{{ !error && saved && saved.enabled !== enabled ? (cn ? '尚未保存' : 'Unsaved') : message }}</span>
+      <button type="button" class="btn btn-secondary" :disabled="busy || (!error && !!saved && saved.enabled !== enabled)" @click="sync(false)">{{ cn ? '重新加载' : 'Reload' }}</button>
       <button type="button" class="btn btn-primary" :disabled="busy || error || !saved || enabled === saved.enabled" @click="sync(true)">{{ cn ? '保存' : 'Save' }}</button>
     </div>
   </section>
@@ -13,6 +16,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SmartSwitch from '@/components/keys/SmartSwitch.vue'
 import { apiClient } from '@/api/client'
 const { locale } = useI18n()
 const cn = computed(() => locale?.value?.startsWith('zh'))
@@ -22,6 +26,7 @@ const busy = ref(false)
 const error = ref(false)
 const message = ref('')
 async function sync(write: boolean) {
+  if (busy.value || (write && (!saved.value || saved.value.enabled === enabled.value || error.value))) return
   busy.value = true
   error.value = false
   message.value = ''

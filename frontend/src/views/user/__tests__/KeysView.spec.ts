@@ -62,6 +62,11 @@ const messages: Record<string, string> = {
   'keys.usage': 'Usage',
 }
 
+const smartIndex = vi.hoisted(() => vi.fn())
+vi.mock('@/api/smartKeys', async (original) => ({
+  ...await original<typeof import('@/api/smartKeys')>(), smartIndex,
+}))
+
 vi.mock('@/api', () => ({
   keysAPI: {
     list: listKeys,
@@ -107,6 +112,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      locale: {value:'en'},
       t: (key: string) => messages[key] ?? key,
     }),
   }
@@ -177,6 +183,7 @@ const DataTableStub = {
           <slot name="cell-id" :value="row.id" :row="row" />
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
+        <slot name="cell-group" :row="row" />
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
@@ -277,6 +284,7 @@ describe('user KeysView column settings', () => {
   beforeEach(() => {
     localStorage.clear()
 
+    smartIndex.mockReset().mockResolvedValue({available:false,active:{}})
     listKeys.mockReset()
     updateKey.mockReset()
     vi.mocked(keysAPI.create).mockReset()
@@ -662,6 +670,55 @@ describe('user KeysView column settings', () => {
 
     beforeEach(() => {
       getAvailableGroups.mockResolvedValue(availableGroups)
+    })
+
+    const smartGroups = [1,2,3].map(id => ({...availableGroups[0],id,status:'active',name:'Group '+id}))
+    it('uses the same inline entry label in both modes', async()=>{
+      smartIndex.mockResolvedValue({available:true,active:{2:'cost'}})
+      listKeys.mockResolvedValue({items:[1,2].map(id=>({...createApiKey(),id,group_id:id,group:smartGroups[id-1]})),total:2,page:1,pages:1})
+      const wrapper=await mountView()
+      const cells=wrapper.findAll('[data-testid="key-group-cell"]')
+      expect(cells).toHaveLength(2)
+      for(const cell of cells){
+        expect(cell.classes()).toContain('inline-flex')
+        expect(cell.get('[aria-haspopup="dialog"]').text()).toContain('Smart key')
+        expect(cell.text()).not.toContain('keys.selectGroup')
+      }
+      expect(cells[0].get('[aria-haspopup="dialog"]').attributes('aria-label')).toContain('off')
+      expect(cells[1].get('[aria-haspopup="dialog"]').attributes('aria-label')).toContain('on')
+    })
+    it('creates a smart key from multiple picks without first picking an ordinary group', async()=>{
+      smartIndex.mockResolvedValue({available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Smart demo')
+      const toggle=w.get('[data-testid=smart-create] [role=switch]')
+      expect(toggle.attributes('aria-checked')).toBe('false')
+      await toggle.trigger('click')
+      expect(groupSelect(w).exists()).toBe(false)
+      await w.get('[data-group="2"]').trigger('click')
+      await w.get('#key-form').trigger('submit')
+      expect(keysAPI.create).not.toHaveBeenCalled()
+      await w.get('[data-group="1"]').trigger('click')
+      await w.get('.set-base').trigger('click')
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      expect(keysAPI.create).toHaveBeenCalledTimes(1)
+      const args=vi.mocked(keysAPI.create).mock.calls[0]
+      expect(args[1]).toBe(1)
+      expect(args[8]).toMatchObject({primary:1,groups:[2,1],enabled:true,allow_higher:false})
+    })
+    it('does not send smart choices after returning to regular mode',async()=>{
+      smartIndex.mockResolvedValue({available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Plain demo')
+      await groupSelect(w).vm.$emit('update:modelValue',3)
+      const toggle=w.get('[data-testid=smart-create] [role=switch]')
+      await toggle.trigger('click');await w.get('[data-group="1"]').trigger('click');await toggle.trigger('click')
+      expect(groupSelect(w).props('modelValue')).toBe(3)
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      const args=vi.mocked(keysAPI.create).mock.calls[0]
+      expect(args[1]).toBe(3);expect(args).toHaveLength(8)
     })
 
     it('classifies all configured platforms and retains the complete table filter', async () => {

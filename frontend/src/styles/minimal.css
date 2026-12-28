@@ -46,6 +46,10 @@ body, .minimal-shell, .minimal-home {
 }
 .card-hover:hover { border-color: var(--leyia-accent); box-shadow: none; transform: translateY(-2px) }
 :is(.card-header,.card-footer,.modal-header,.modal-footer,.dialog-header,.dialog-footer) { border-color: var(--leyia-rule); background: var(--leyia-surface) }
+/* BaseDialog paints its own rounded surface. Keep popovers free to overflow. */
+.modal-content > :is(.modal-header,.modal-footer) { background: transparent }
+.modal-content > .modal-header .modal-title { min-width: 0; overflow-wrap: anywhere }
+.modal-content > .modal-header button { flex-shrink: 0 }
 :is(.dropdown,.modal-content,.dialog-container) { box-shadow: 0 18px 56px #09102b24 }
 .stat-value { color: var(--leyia-ink); letter-spacing: -.035em; font-weight: 620 }
 .stat-label { color: var(--leyia-quiet) }

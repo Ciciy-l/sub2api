@@ -51,7 +51,8 @@ func updateFailure(stage string, err error) error {
 func releaseRead(ctx context.Context, get func() error) error {
 	err := get()
 	var n net.Error
-	if err == nil || ctx.Err() != nil || !(errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &n) && n.Timeout())) {
+	retryable := errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &n) && n.Timeout())
+	if err == nil || ctx.Err() != nil || !retryable {
 		return err
 	}
 	select {

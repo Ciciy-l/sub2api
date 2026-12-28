@@ -700,12 +700,15 @@ describe('user KeysView column settings', () => {
       await w.get('#key-form').trigger('submit')
       expect(keysAPI.create).not.toHaveBeenCalled()
       await w.get('[data-group="1"]').trigger('click')
+      const duration = w.get('[data-testid="sticky-duration"]')
+      expect(duration.get('[aria-pressed="true"]').text()).toBe('15 min')
+      await duration.findAll('button')[1].trigger('click')
       await w.get('.set-base').trigger('click')
       await w.get('#key-form').trigger('submit');await flushPromises()
       expect(keysAPI.create).toHaveBeenCalledTimes(1)
       const args=vi.mocked(keysAPI.create).mock.calls[0]
       expect(args[1]).toBe(1)
-      expect(args[8]).toMatchObject({primary:1,groups:[2,1],enabled:true,allow_higher:false})
+      expect(args[8]).toMatchObject({primary:1,groups:[2,1],enabled:true,allow_higher:false,sticky:true,sticky_minutes:10})
     })
     it('does not send smart choices after returning to regular mode',async()=>{
       smartIndex.mockResolvedValue({available:true,active:{}})

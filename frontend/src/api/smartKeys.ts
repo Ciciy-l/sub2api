@@ -1,6 +1,10 @@
 import type { Group } from '@/types'
 import { apiClient } from './client'
 export type Strategy = 'cost' | 'health' | 'speed' | 'balanced' | 'custom'
+export const stickyMinuteOptions = [5, 10, 15] as const
+export type StickyMinutes = typeof stickyMinuteOptions[number]
+export const defaultStickyMinutes: StickyMinutes = 15
+
 export interface SmartPolicy {
   enabled: boolean
   revision: number
@@ -10,6 +14,7 @@ export interface SmartPolicy {
   max_rate: number
   allow_higher: boolean
   sticky: boolean
+  sticky_minutes?: StickyMinutes
   weights: {cost: number; health: number; speed: number}
 }
 export interface SmartReport {
@@ -30,7 +35,7 @@ export async function smartDetail(id: number, policy?: SmartPolicy) {
 }
 
 export function newSmartPolicy(primary: number): SmartPolicy {
-  return { primary, enabled: true, revision: 0, groups: primary ? [primary] : [], strategy: 'cost', max_rate: 0, allow_higher: false, sticky: true, weights: { cost: 35, health: 40, speed: 25 } }
+  return { primary, enabled: true, revision: 0, groups: primary ? [primary] : [], strategy: 'cost', max_rate: 0, allow_higher: false, sticky: true, sticky_minutes: defaultStickyMinutes, weights: { cost: 35, health: 40, speed: 25 } }
 }
 const compatiblePlatforms = new Set(['openai','gemini','anthropic','grok','deepseek'])
 
@@ -48,7 +53,7 @@ export function creatableGroups(groups: Group[]) {
 export function policyPayload(p: SmartPolicy): SmartPolicy {
   if (!p.enabled) return { ...newSmartPolicy(p.primary), revision:p.revision, enabled:false, groups:[] }
   const weights = p.strategy !== 'custom' && !validWeights(p) ? newSmartPolicy(p.primary).weights : p.weights
-  return { ...p, groups: [...p.groups], weights: { ...weights } }
+  return { ...p, sticky_minutes: p.sticky_minutes ?? defaultStickyMinutes, groups: [...p.groups], weights: { ...weights } }
 }
 
 export function eligibleGroups(groups: Group[], id?: number | null) {
@@ -61,6 +66,7 @@ export function validWeights(p: SmartPolicy) {
   return [w.cost, w.health, w.speed].every(v => Number.isInteger(v) && v >= 0 && v <= 100) && w.cost + w.health + w.speed === 100
 }
 export function validPolicy(p: SmartPolicy, groups: Group[]) {
+  if (!stickyMinuteOptions.includes(p.sticky_minutes ?? defaultStickyMinutes)) return false
   const ids = new Set(eligibleGroups(groups,p.primary).map(g => g.id))
   return p.groups.length >= 2 && p.groups.length <= 8 && p.groups.includes(p.primary) && new Set(p.groups).size === p.groups.length && p.groups.every(id => ids.has(id)) && Number.isFinite(p.max_rate) && p.max_rate >= 0 && p.max_rate <= 100000 && (p.strategy !== 'custom' || validWeights(p))
 }

@@ -186,6 +186,11 @@ func (e *Engine) SaveControl(ctx context.Context, in Control) (Control, error) {
 	return Control{in.Enabled, n}, e.refresh(ctx)
 }
 
+func defaultPolicy(revision int64) Policy {
+	minutes := defaultStickyMinutes
+	return Policy{Revision: revision, Strategy: "cost", Sticky: true, StickyMinutes: &minutes, Weights: Weights{35, 40, 25}}
+}
+
 func (e *Engine) Read(ctx context.Context, user, key int64) (Policy, error) {
 	if e == nil || e.db == nil {
 		return Policy{}, ErrUnavailable
@@ -196,7 +201,7 @@ func (e *Engine) Read(ctx context.Context, user, key int64) (Policy, error) {
 	var g pq.Int64Array
 	err := e.db.QueryRowContext(ctx, `SELECT revision,enabled,policy,ARRAY(SELECT group_id FROM leyia.smart_key_groups WHERE key_id=$1 ORDER BY group_id) FROM leyia.smart_keys WHERE key_id=$1 AND user_id=$2`, key, user).Scan(&rev, &enabled, &data, &g)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Policy{Strategy: "cost", Sticky: true, Weights: Weights{35, 40, 25}}, nil
+		return defaultPolicy(0), nil
 	}
 	if err != nil {
 		return Policy{}, err
@@ -205,6 +210,8 @@ func (e *Engine) Read(ctx context.Context, user, key int64) (Policy, error) {
 	if err = json.Unmarshal(data, &p); err != nil {
 		return p, err
 	}
+	minutes := p.stickyMinutes()
+	p.StickyMinutes = &minutes
 	p.Groups = g
 	p.Enabled = enabled
 	p.Revision = rev
@@ -230,7 +237,7 @@ func (e *Engine) Save(ctx context.Context, user, key int64, p Policy) error {
 		return ErrConflict
 	}
 	if !p.Enabled {
-		p = Policy{Revision: p.Revision, Strategy: "cost", Sticky: true, Weights: Weights{35, 40, 25}}
+		p = defaultPolicy(p.Revision)
 	}
 	groups := p.Groups
 	p.Groups = nil

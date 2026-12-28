@@ -50,7 +50,7 @@ import SmartActivity from './SmartActivity.vue'
 import SmartSegments from './SmartSegments.vue'
 import SmartSwitch from './SmartSwitch.vue'
 import SmartPolicyFields from './SmartPolicyFields.vue'
-import { eligibleGroups, validPolicy, policyPayload, smartDetail, type SmartPolicy, type SmartReport } from '@/api/smartKeys'
+import { defaultStickyMinutes, eligibleGroups, validPolicy, policyPayload, smartDetail, type SmartPolicy, type SmartReport } from '@/api/smartKeys'
 import type { ApiKey, Group } from '@/types'
 const props = defineProps<{ apiKey: ApiKey; groups: Group[]; rates: Record<number,number>; initial: boolean }>()
 const emit = defineEmits<{ close: []; saved: [enabled: boolean, strategy: SmartPolicy['strategy']]; editGroup: [] }>()
@@ -108,7 +108,7 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
       return
     }
     available.value = result.available
-    const p = { ...result.policy }
+    const p = { ...result.policy, sticky_minutes: result.policy.sticky_minutes ?? defaultStickyMinutes }
     original.value = p.enabled
     const primary = props.apiKey.group_id ?? 0
     const ids = p.groups ?? []

@@ -69,14 +69,16 @@ func TestSmartBreakerRecoveryAndPin(t *testing.T) {
 	s := state{pins: map[string]pin{}, breakers: map[bucket]breaker{}}
 	now := time.Now()
 	b := bucket{2, "m"}
+	ev := Event{Group: b.group, Model: b.model, Session: "session", stickyTTL: 15 * time.Minute, Status: 403}
 	for i := 0; i < 5; i++ {
-		s.observe(b, "session", 403, now)
+		s.observe(ev, now)
 	}
 	if !s.admit(b, now) {
 		t.Fatal("client fault opened breaker")
 	}
+	ev.Status = 502
 	for i := 0; i < 3; i++ {
-		s.observe(b, "session", 502, now)
+		s.observe(ev, now)
 	}
 	if s.admit(b, now) || !s.admit(bucket{2, "other"}, now) {
 		t.Fatal("wrong breaker scope")
@@ -85,8 +87,9 @@ func TestSmartBreakerRecoveryAndPin(t *testing.T) {
 	if !s.admit(b, later) || s.admit(b, later) {
 		t.Fatal("expected one recovery probe")
 	}
-	s.observe(b, "session", 200, later)
-	if !s.admit(b, later) || s.pinned("session", later) != 2 || s.pinned("session", later.Add(16*time.Minute)) != 0 {
+	ev.Status = 200
+	s.observe(ev, later)
+	if !s.admit(b, later) || s.pinned("session", 0, later) != 2 || s.pinned("session", 0, later.Add(16*time.Minute)) != 0 {
 		t.Fatal("recovery or expiry")
 	}
 }

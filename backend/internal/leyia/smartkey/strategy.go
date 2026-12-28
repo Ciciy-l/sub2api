@@ -20,19 +20,37 @@ type Weights struct {
 	Health int `json:"health"`
 	Speed  int `json:"speed"`
 }
+
+const defaultStickyMinutes = 15
+
 type Policy struct {
-	Enabled     bool    `json:"enabled"`
-	Revision    int64   `json:"revision"`
-	Primary     int64   `json:"primary"`
-	Groups      []int64 `json:"groups,omitempty"`
-	Strategy    string  `json:"strategy"`
-	MaxRate     float64 `json:"max_rate"`
-	AllowHigher bool    `json:"allow_higher"`
-	Sticky      bool    `json:"sticky"`
-	Weights     Weights `json:"weights"`
+	Enabled       bool    `json:"enabled"`
+	Revision      int64   `json:"revision"`
+	Primary       int64   `json:"primary"`
+	Groups        []int64 `json:"groups,omitempty"`
+	Strategy      string  `json:"strategy"`
+	MaxRate       float64 `json:"max_rate"`
+	AllowHigher   bool    `json:"allow_higher"`
+	Sticky        bool    `json:"sticky"`
+	StickyMinutes *int    `json:"sticky_minutes,omitempty"`
+	Weights       Weights `json:"weights"`
+}
+
+// Existing policies have no duration field. Explicit zero is invalid: the
+// sticky switch controls whether affinity is used.
+func (p Policy) stickyMinutes() int {
+	if p.StickyMinutes == nil {
+		return defaultStickyMinutes
+	}
+	return *p.StickyMinutes
 }
 
 func (p Policy) Validate() error {
+	switch p.stickyMinutes() {
+	case 5, 10, 15:
+	default:
+		return ErrInvalid
+	}
 	if p.Revision < 0 {
 		return ErrInvalid
 	}
@@ -158,8 +176,8 @@ type breaker struct {
 	until, last time.Time
 }
 type pin struct {
-	id    int64
-	until time.Time
+	id, revision int64
+	until        time.Time
 }
 type state struct {
 	mu       sync.Mutex
@@ -167,11 +185,11 @@ type state struct {
 	pins     map[string]pin
 }
 
-func (s *state) pinned(key string, now time.Time) int64 {
+func (s *state) pinned(key string, revision int64, now time.Time) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.pins[key]
-	if now.Before(p.until) {
+	if p.revision == revision && now.Before(p.until) {
 		return p.id
 	}
 	return 0
@@ -191,23 +209,32 @@ func (s *state) admit(b bucket, now time.Time) bool {
 	return true
 }
 
-func (s *state) observe(b bucket, session string, status int, now time.Time) {
+func (s *state) observe(ev Event, now time.Time) {
+	b := bucket{ev.Group, ev.Model}
+	status := ev.Status
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if status >= 200 && status < 300 {
 		delete(s.breakers, b)
-		if session != "" {
-			if len(s.pins) >= 20000 {
-				for k, v := range s.pins {
-					if !now.Before(v.until) {
-						delete(s.pins, k)
-					}
+		if ev.Session == "" || ev.stickyTTL <= 0 {
+			return
+		}
+		// A delayed response from an older policy must not overwrite a newer pin.
+		previous, exists := s.pins[ev.Session]
+		if exists && previous.revision > ev.policyRevision {
+			return
+		}
+		if !exists && len(s.pins) >= 20000 {
+			for k, v := range s.pins {
+				if !now.Before(v.until) {
+					delete(s.pins, k)
 				}
 			}
-			if len(s.pins) < 20000 {
-				s.pins[session] = pin{b.group, now.Add(15 * time.Minute)}
+			if len(s.pins) >= 20000 {
+				return
 			}
 		}
+		s.pins[ev.Session] = pin{id: ev.Group, revision: ev.policyRevision, until: now.Add(ev.stickyTTL)}
 		return
 	}
 	if status < 500 || status == 501 {

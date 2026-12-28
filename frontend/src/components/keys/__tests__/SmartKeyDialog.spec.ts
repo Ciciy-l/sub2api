@@ -16,6 +16,46 @@ function render(){
 }
 describe('Smart key editor',()=>{
   beforeEach(() => { smartDetail.mockReset() })
+  it('defaults legacy keys to 15 minutes and saves the selected duration explicitly', async () => {
+    const saved = result()
+    smartDetail.mockResolvedValueOnce(result()).mockResolvedValueOnce({
+      ...saved, policy: { ...saved.policy, revision: 8, sticky_minutes: 5 },
+    })
+    const w = render()
+    await flushPromises()
+    const duration = () => w.get('[data-testid="sticky-duration"]')
+    const selected = () => duration().get('[aria-pressed="true"]').text()
+    expect(selected()).toBe('15 分钟')
+    expect(w.get('.btn-primary').attributes('disabled')).toBeDefined()
+    expect(duration().findAll('button').map(b => b.text())).toEqual(['5 分钟','10 分钟','15 分钟'])
+    await duration().findAll('button')[0].trigger('click')
+    expect(selected()).toBe('5 分钟')
+    const toggle = w.get('[aria-label="会话保持"]')
+    await toggle.trigger('click')
+    expect(w.find('[data-testid="sticky-duration"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(selected()).toBe('5 分钟')
+    expect(smartDetail).toHaveBeenCalledTimes(1)
+    await w.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(smartDetail).toHaveBeenLastCalledWith(123, expect.objectContaining({sticky:true,sticky_minutes:5,revision:7}))
+    expect(selected()).toBe('5 分钟')
+    expect(w.get('.btn-primary').attributes('disabled')).toBeDefined()
+  })
+
+  it('remembers a saved duration when affinity is disabled and re-enabled', async () => {
+    const data = result()
+    smartDetail.mockResolvedValueOnce({ ...data, policy: { ...data.policy, sticky:false, sticky_minutes:10 } })
+    const w = render()
+    await flushPromises()
+    expect(w.find('[data-testid="sticky-duration"]').exists()).toBe(false)
+    await w.get('[aria-label="会话保持"]').trigger('click')
+    expect(w.get('[data-testid="sticky-duration"] [aria-pressed="true"]').text()).toBe('10 分钟')
+    await w.get('[aria-label="会话保持"]').trigger('click')
+    expect(w.get('.btn-primary').attributes('disabled')).toBeDefined()
+    expect(smartDetail).toHaveBeenCalledTimes(1)
+  })
+
   it('only offers authorized compatible groups, validates weights and submits by key ID',async()=>{
     smartDetail.mockResolvedValueOnce(result()).mockResolvedValueOnce(result())
     const w=render();await flushPromises()

@@ -9,16 +9,32 @@ async function main(){
  await request(ctrl,admin,'GET',null,423)
  await request(key,admin,'GET',null,404)
  const initial=await request(key,user);let p={...initial.policy,primary:32,groups:[31,32,33,34],enabled:true,allow_higher:true,strategy:'cost',max_rate:1}
+ assert.equal(initial.policy.sticky_minutes,15)
  await request(key,user,'PUT',{policy:{...p,groups:[32,35]}},400)
+ for (const sticky_minutes of [0,-5,7,30,10.5,'10']) {
+   await request(key,user,'PUT',{policy:{...p,sticky_minutes}},400)
+ }
  async function save(change){const result=await request(key,user,'PUT',{policy:{...p,...change}});p=result.policy;return p}
- const create = {name:'Atomic smart',group_id:32,smart_policy:{...p,revision:0,groups:[31,32]}}
+ const create = {name:'Atomic smart',group_id:32,smart_policy:{...p,revision:0,groups:[31,32],sticky_minutes:5}}
  await request('/api/v1/keys',user,'POST',{...create,smart_policy:{...create.smart_policy,groups:[32,35]}},400)
+ await request('/api/v1/keys',user,'POST',{...create,smart_policy:{...create.smart_policy,sticky_minutes:9}},400)
  const created=await request('/api/v1/keys',user,'POST',create)
  const detail=await request('/api/v1/keys/'+created.id+'/smart',user)
  assert.equal(detail.policy.enabled,true);assert.equal(detail.policy.revision,1)
+ assert.equal(detail.policy.sticky_minutes,5)
  assert.deepEqual(detail.policy.groups,[31,32]);assert.equal(created.group_id,32)
  await request('/api/v1/keys/'+created.id,user,'PUT',{group_id:31},409)
- await save({});console.log('atomic creation and group lock OK')
+ // Exercise old clients that do not send a duration, then check per-key persistence.
+ delete p.sticky_minutes
+ assert.equal((await save({})).sticky_minutes,15)
+ for(const minutes of [5,10,15,10]) {
+   assert.equal((await save({sticky_minutes:minutes})).sticky_minutes,minutes)
+   assert.equal((await request(key,user)).policy.sticky_minutes,minutes)
+ }
+ assert.equal((await save({sticky:false})).sticky,false)
+ assert.equal((await save({sticky:true})).sticky_minutes,10)
+ assert.equal((await request('/api/v1/keys/'+created.id+'/smart',user)).policy.sticky_minutes,5)
+ console.log('atomic creation, group lock and per-key session duration OK')
  await request(key,user,'PUT',{policy:{...p,revision:p.revision-1}},409)
  const ask=(tag,credential='key-local-smart',status=200)=>request(infer,credential,'POST',{model:'gpt-4o',messages:[{role:'user',content:'MX111x'+tag+'xO'}]},status)
  const stamp=String(Date.now());await ask(stamp+'1');await ask(stamp+'2','key-local-regular')

@@ -27,8 +27,8 @@
       <p v-if="missing" class="mt-2 text-amber-700 dark:text-amber-300">{{ label('部分原分组已不可用，保存后会移除。','Unavailable groups will be removed on save.') }}</p>
       <p v-if="!compatible.length" class="note mt-2">{{ label('没有可用的兼容分组，请检查分组权限。','No compatible groups. Check group access.') }}</p>
       <p v-else class="note mt-2" role="status">
-        <template v-if="creating">{{ label('首个选中的分组默认为基础组，创建前可更换。只能组合平台、计费类型都相同的分组。','The first pick becomes the base. Choose groups on the same platform and billing type.') }}</template>
-        <template v-else>{{ label('基础组参与调度，关闭智能密钥后恢复使用该组。','The base participates in routing and is used alone when you turn this off.') }}</template>
+        <template v-if="creating">{{ label('第一个选中的分组默认为基础组，创建前可更换。评分和估价都相同时，基础组排在前面。','The first pick becomes the base. It breaks ties in score and price.') }}</template>
+        <template v-else>{{ label('评分和估价都相同时，基础组排在前面。关闭智能密钥后仅使用基础组。','The base breaks ties in score and price. Turning off smart routing uses only the base.') }}</template>
         <span v-if="guide && !creating" class="block">{{ label('先关闭智能密钥并保存，再编辑密钥的分组。重新开启时需重新配置策略。','Switch off and save, edit the key group, then set up a new policy.') }}</span>
         <span v-if="policy.groups.length < 2" class="accent">{{ label('请至少选 2 组。','Choose at least two.') }}</span>
         <span v-else-if="policy.groups.length === 8">{{ label('已达上限。','Selection full.') }}</span>
@@ -45,27 +45,43 @@
       <p class="note mt-2" role="status">{{ summary }}</p>
     </section>
     <div class="options">
-      <div class="line">
-        <div><h4>{{ label('会话保持','Session affinity') }}</h4><p class="note">{{ label('15 分钟内优先沿用同一组','Prefer the same group for 15 minutes') }}</p></div>
-        <SmartSwitch v-model="policy.sticky" :label="label('会话保持','Session affinity')" />
-      </div>
-      <div class="line">
-        <div><h4>{{ label('允许更高估价','Allow higher estimates') }}</h4><p class="note">{{ policy.allow_higher ? label('可能使用更贵的分组','May select more expensive groups') : label('仅从最低估价的组中选择','Choose only the lowest estimates') }}</p></div>
-        <SmartSwitch v-model="policy.allow_higher" :label="label('允许更高估价','Allow higher estimates')" />
-      </div>
-    </div>
-    <div class="line cap">
-      <div class="min-w-0">
-        <h4>{{ label('最高有效倍率','Maximum effective rate') }}</h4>
-        <details class="note"><summary>{{ label('0 为不限 · 估价说明','0 is unlimited · Pricing details') }}</summary>
-          {{ label('按 1,000 输入和 500 输出 Token 估价，计入专属倍率和高峰倍率。倍率不能限制总金额。没有合适的分组时停止请求。','Based on 1,000 input and 500 output tokens, including personal and peak rates. This does not cap total cost. No eligible group stops the request.') }}
-        </details>
-        <p v-if="!validRate" class="text-xs text-red-500" role="alert">{{ label('请输入 0 到 100000 之间的倍率。','Enter a rate between 0 and 100000.') }}</p>
-      </div>
-      <label class="relative shrink-0"><span class="sr-only">{{ label('最高有效倍率','Maximum effective rate') }}</span>
-        <input v-model.number="policy.max_rate" type="number" class="input w-28 pr-7" min="0" step="any" max="100000" :aria-invalid="!validRate" />
-        <span class="note pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">×</span>
-      </label>
+      <section class="space-y-3">
+        <div class="line">
+          <div>
+            <h4>{{ label('会话保持','Session affinity') }}</h4>
+            <p class="note">{{ policy.sticky ? label('同一会话优先沿用上次的分组','Prefer the last group in this session') : label('每次请求都按策略重新选组','Rank groups for every request') }}</p>
+          </div>
+          <SmartSwitch v-model="policy.sticky" :label="label('会话保持','Session affinity')" />
+        </div>
+        <div v-if="policy.sticky" data-testid="sticky-duration">
+          <SmartSegments
+            :label="label('会话保持时长','Session duration')"
+            :items="stickyMinuteOptions.map(m => m + label(' 分钟',' min'))"
+            :model-value="stickyMinuteOptions.indexOf(policy.sticky_minutes ?? defaultStickyMinutes)"
+            @update:model-value="policy.sticky_minutes = stickyMinuteOptions[$event]"
+          />
+          <p class="note mt-2">{{ label('需要客户端提供会话标识。每次请求成功后重新计时。','Requires a session identifier. Each successful request restarts the timer.') }}</p>
+        </div>
+      </section>
+      <section class="space-y-3">
+        <div class="line">
+          <div><h4>{{ label('允许更高估价','Allow higher estimates') }}</h4><p class="note">{{ policy.allow_higher ? label('可能使用更贵的分组','May select more expensive groups') : label('仅从最低估价的组中选择','Choose only the lowest estimates') }}</p></div>
+          <SmartSwitch v-model="policy.allow_higher" :label="label('允许更高估价','Allow higher estimates')" />
+        </div>
+        <div class="line cap">
+          <div class="min-w-0">
+            <h4>{{ label('最高有效倍率','Maximum effective rate') }}</h4>
+            <details class="note"><summary>{{ label('0 为不限 · 估价说明','0 is unlimited · Pricing details') }}</summary>
+              {{ label('按 1,000 输入和 500 输出 Token 估价，计入专属倍率和高峰倍率。倍率不能限制总金额。没有合适的分组时停止请求。','Based on 1,000 input and 500 output tokens, including personal and peak rates. This does not cap total cost. No eligible group stops the request.') }}
+            </details>
+            <p v-if="!validRate" class="text-xs text-red-500" role="alert">{{ label('请输入 0 到 100000 之间的倍率。','Enter a rate between 0 and 100000.') }}</p>
+          </div>
+          <label class="relative shrink-0"><span class="sr-only">{{ label('最高有效倍率','Maximum effective rate') }}</span>
+            <input v-model.number="policy.max_rate" type="number" class="input w-28 pr-7" min="0" step="any" max="100000" :aria-invalid="!validRate" />
+            <span class="note pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">×</span>
+          </label>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -75,7 +91,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Group } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
-import { eligibleGroups, validWeights, toggleCandidate, type SmartPolicy, type Strategy } from '@/api/smartKeys'
+import { defaultStickyMinutes, stickyMinuteOptions, eligibleGroups, validWeights, toggleCandidate, type SmartPolicy, type Strategy } from '@/api/smartKeys'
 import SmartSwitch from './SmartSwitch.vue'
 import SmartSegments from './SmartSegments.vue'
 

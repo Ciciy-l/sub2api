@@ -62,6 +62,11 @@ func (e *Engine) aggregate(parent context.Context) {
 }
 
 type Event struct {
+	// Selection and completion may straddle a policy change. Keep the
+	// selected policy's duration and revision local to this request.
+	stickyTTL      time.Duration
+	policyRevision int64
+
 	User     int64     `json:"-"`
 	Key      int64     `json:"-"`
 	Ref      string    `json:"-"`
@@ -93,13 +98,15 @@ func (e *Engine) Select(p Policy, ev Event, all []Candidate, ready func(int64) b
 	if !p.Sticky {
 		ev.Session = ""
 	}
-	pin := e.pinned(ev.Session, now)
+	pin := e.pinned(ev.Session, p.Revision, now)
 	ranked := Rank(p, all, pin)
 	for i, c := range ranked {
 		b := bucket{c.ID, ev.Model}
 		if !e.admit(b, now) || !ready(c.ID) {
 			continue
 		}
+		ev.policyRevision = p.Revision
+		ev.stickyTTL = time.Duration(p.stickyMinutes()) * time.Minute
 		ev.Group = c.ID
 		ev.Rate = c.Rate
 		ev.Strategy = p.Strategy
@@ -122,7 +129,7 @@ func (e *Engine) Select(p Policy, ev Event, all []Candidate, ready func(int64) b
 
 func (e *Engine) Finish(ev Event, status int) {
 	ev.Status = status
-	e.observe(bucket{ev.Group, ev.Model}, ev.Session, status, time.Now())
+	e.observe(ev, time.Now())
 	ev.Session = ""
 	select {
 	case e.events <- ev:

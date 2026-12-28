@@ -111,7 +111,7 @@ func (e *Engine) loadPolicies(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id owner
 		var p Policy
@@ -330,7 +330,7 @@ func guardSnapshot(ctx context.Context, db *sql.DB) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id owner
 		if err = rows.Scan(&id.user, &id.key); err != nil {

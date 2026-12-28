@@ -42,7 +42,7 @@ func (e *Engine) aggregate(parent context.Context) {
 		log.Printf("leyia smart: aggregate unavailable (%T)", err)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	next := &metrics{time.Now(), map[bucket]Metric{}}
 	for rows.Next() {
 		var b bucket
@@ -163,7 +163,7 @@ func (e *Engine) Report(ctx context.Context, user, key int64) (Report, error) {
 	if err != nil {
 		return r, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	total := 0.0
 	for rows.Next() {
 		var s Share
@@ -189,7 +189,7 @@ func (e *Engine) Report(ctx context.Context, user, key int64) (Report, error) {
 	if err != nil {
 		return r, err
 	}
-	defer list.Close()
+	defer func() { _ = list.Close() }()
 	for list.Next() {
 		var v Event
 		if err = list.Scan(&v.Group, &v.Time, &v.Model, &v.Strategy, &v.Reason, &v.Status, &v.Rate, &v.Saving); err != nil {

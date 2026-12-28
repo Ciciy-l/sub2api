@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"regexp"
 
 	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
@@ -25,7 +26,7 @@ func serveSmartReceipt(c *gin.Context, user int64, r smartkey.Receipt) bool {
 	case id == 0:
 		return false
 	default:
-		response.Success(c, gin.H{"id": id, "contract": 2})
+		response.Success(c, gin.H{"id": id, "contract": 2, "verified": r.Hash != nil})
 	}
 	return true
 }
@@ -35,6 +36,26 @@ func (h *APIKeyHandler) SmartReceipt(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
 		response.Unauthorized(c, "Authentication required")
+		return
+	}
+	// The original GET identifies an operation, never verifies a draft. The
+	// read-only POST verifies every field using the same canonical encoding
+	// as creation. No credential, payload or digest is returned to the caller.
+	if c.Request.Method == http.MethodPost {
+		var req CreateAPIKeyRequest
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		if err := c.ShouldBindJSON(&req); err != nil || validateAPIKeyCreateRequest(req) != nil {
+			response.BadRequest(c, "Invalid creation snapshot")
+			return
+		}
+		r, err := creationReceipt(req)
+		if err != nil {
+			response.BadRequest(c, "Invalid creation snapshot")
+			return
+		}
+		if !serveSmartReceipt(c, subject.UserID, r) {
+			response.Error(c, 404, "No receipt yet")
+		}
 		return
 	}
 	id := c.Query("operation")
@@ -47,19 +68,25 @@ func (h *APIKeyHandler) SmartReceipt(c *gin.Context) {
 	}
 }
 
-func (h *APIKeyHandler) createSmartOnce(c *gin.Context, user int64, req CreateAPIKeyRequest, input service.CreateAPIKeyRequest) {
-	c.Header("Cache-Control", "no-store")
+func creationReceipt(req CreateAPIKeyRequest) (smartkey.Receipt, error) {
 	if req.Smart == nil || !smartOperation.MatchString(req.SmartRequestID) {
-		response.BadRequest(c, "Invalid smart creation")
-		return
+		return smartkey.Receipt{}, smartkey.ErrInvalid
 	}
 	raw, err := json.Marshal(req)
+	if err != nil {
+		return smartkey.Receipt{}, err
+	}
+	sum := sha256.Sum256(raw)
+	return smartkey.Receipt{ID: req.SmartRequestID, Hash: sum[:]}, nil
+}
+
+func (h *APIKeyHandler) createSmartOnce(c *gin.Context, user int64, req CreateAPIKeyRequest, input service.CreateAPIKeyRequest) {
+	c.Header("Cache-Control", "no-store")
+	receipt, err := creationReceipt(req)
 	if err != nil {
 		response.BadRequest(c, "Invalid smart creation")
 		return
 	}
-	sum := sha256.Sum256(raw)
-	receipt := smartkey.Receipt{ID: req.SmartRequestID, Hash: sum[:]}
 	if serveSmartReceipt(c, user, receipt) {
 		return
 	}

@@ -47,7 +47,7 @@ export async function getById(id: number): Promise<ApiKey> {
 }
 
 /**
- * Create new API key
+ * Build the same request for submission and receipt verification.
  * @param name - Key name
  * @param groupId - Optional group ID
  * @param customKey - Optional custom key value
@@ -56,9 +56,9 @@ export async function getById(id: number): Promise<ApiKey> {
  * @param quota - Optional quota limit in USD (0 = unlimited)
  * @param expiresInDays - Optional days until expiry (undefined = never expires)
  * @param rateLimitData - Optional rate limit fields
- * @returns Created API key
+ * @returns Creation request without the operation ID
  */
-export async function create(
+export function createPayload(
   name: string,
   groupId?: number | null,
   customKey?: string,
@@ -67,8 +67,7 @@ export async function create(
   quota?: number,
   expiresInDays?: number,
   rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
-  smartPolicy?: SmartPolicy,
-  operation?: string
+  smartPolicy?: SmartPolicy
 ) {
   const payload: CreateApiKeyRequest & {smart_policy?: SmartPolicy} = { name }
   if (smartPolicy) payload.smart_policy = smartPolicy
@@ -100,6 +99,22 @@ export async function create(
     payload.rate_limit_7d = rateLimitData.rate_limit_7d
   }
 
+  return payload
+}
+
+export async function create(
+  name: string,
+  groupId?: number | null,
+  customKey?: string,
+  ipWhitelist?: string[],
+  ipBlacklist?: string[],
+  quota?: number,
+  expiresInDays?: number,
+  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
+  smartPolicy?: SmartPolicy,
+  operation?: string
+) {
+  const payload = createPayload(name, groupId, customKey, ipWhitelist, ipBlacklist, quota, expiresInDays, rateLimitData, smartPolicy)
   if (smartPolicy && operation) {
     const { data } = await apiClient.post<{id:number;contract:number}>('/keys/smart/create', { ...payload, smart_request_id:operation })
     if (data?.contract !== 2 || !Number.isSafeInteger(data.id)) throw new Error('Missing creation receipt')

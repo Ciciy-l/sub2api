@@ -75,11 +75,14 @@ const (
 // 若编辑 Key 时无条件整行回写，并发累计的配额与限流计数就会被旧快照覆盖。
 // 因此调用方必须显式声明要改的列。
 type APIKeyUpdateFields struct {
-	Name      bool
-	Status    bool
-	Quota     bool
-	GroupID   bool
-	ExpiresAt bool
+	// Set on user-originated group edits, including legacy clients that
+	// send back the unchanged group. Zero denotes an unbound key.
+	ExpectedUserGroup *int64
+	Name              bool
+	Status            bool
+	Quota             bool
+	GroupID           bool
+	ExpiresAt         bool
 	// QuotaUsed 仅供"重置配额用量"路径声明；常规计费走 IncrementQuotaUsed。
 	QuotaUsed bool
 	// RateLimits 覆盖 rate_limit_5h / _1d / _7d 三个阈值。
@@ -858,9 +861,11 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	}
 
 	if req.GroupID != nil {
-		if p, active := smartkey.Current().Active(userID, id); active && p.Primary != *req.GroupID {
-			return nil, infraerrors.Conflict("SMART_PRIMARY_LOCKED", "请先关闭智能选组，再切换主分组")
+		var expected int64
+		if apiKey.GroupID != nil {
+			expected = *apiKey.GroupID
 		}
+		fields.ExpectedUserGroup = &expected
 		// 验证分组权限
 		user, err := s.userRepo.GetByID(ctx, userID)
 		if err != nil {
@@ -961,7 +966,11 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		return nil, fmt.Errorf("update api key: %w", err)
 	}
 
-	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
+	if fields.GroupID {
+		s.invalidateBindingCache(ctx, apiKey.Key)
+	} else {
+		s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
+	}
 	s.compileAPIKeyIPRules(apiKey)
 
 	// Invalidate Redis rate limit cache so reset takes effect immediately

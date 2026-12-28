@@ -475,7 +475,8 @@
       width="normal"
       @close="closeModals"
     >
-      <form id="key-form" @submit.prevent="handleSubmit" class="space-y-5">
+      <form id="key-form" @submit.prevent="handleSubmit" :aria-busy="submitting">
+        <fieldset :disabled="submitting" :inert="submitting" class="min-w-0 space-y-5" data-testid="key-draft">
         <div>
           <label class="input-label">{{ t('keys.nameLabel') }}</label>
           <input
@@ -1004,14 +1005,18 @@
             </div>
           </div>
         </div>
+        </fieldset>
       </form>
       <template #footer>
         <div class="min-w-0 flex-1">
-          <div v-if="createSmart && !submitting && (pendingSmart || createIssue)" role="alert" class="mb-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
-            {{ createIssue || (smartCN ? '上次创建结果未确认。' : 'Previous creation unconfirmed.') }}
+          <div v-if="!showEditModal && !submitting && (pendingSmart || createIssue)" role="alert" class="mb-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
+            {{ createIssue || (smartCN ? '上次智能密钥创建结果未确认。' : 'Previous smart key creation unconfirmed.') }}
             <template v-if="pendingSmart">
-              <button type="button" class="mx-1 underline" @click="checkPending">{{ smartCN ? '核对上次结果' : 'Check receipt' }}</button>
-              <button type="button" class="mx-1 underline" @click="startSeparateCreation">{{ smartCN ? '另建一把' : 'Start a separate key' }}</button>
+              <span>{{ smartCN ? '关闭标签页后无法继续核对。' : 'Closing this tab ends receipt recovery.' }}</span>
+              <div class="flex flex-wrap gap-x-4">
+                <button type="button" class="min-h-8 underline" @click="checkPending">{{ smartCN ? '核对上次结果' : 'Check receipt' }}</button>
+                <button type="button" class="min-h-8 underline" @click="startSeparateCreation">{{ smartCN ? '另建一把' : 'Start a separate key' }}</button>
+              </div>
             </template>
           </div>
           <div class="flex justify-end gap-3">
@@ -1219,6 +1224,7 @@
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
+import { createPayload } from '@/api/keys'
 import SmartKeyButton from '@/components/keys/SmartKeyButton.vue'
 import SmartSwitch from '@/components/keys/SmartSwitch.vue'
 import SmartKeyDialog from '@/components/keys/SmartKeyDialog.vue'
@@ -1252,8 +1258,7 @@ async function checkPending(){
   try {
     const id=await smartReceipt(op)
     if(epoch!==formEpoch || pendingSmart.value!==op || owner!==useAuthStore().user?.id) return
-    forgetCreation(owner,op)
-    createIssue.value=smartCN.value ? '上一次已创建密钥 #'+id+'。当前表单未提交，再提交会新建一把。' : 'Key #'+id+' already exists. Submitting this draft will create a separate key.'
+    createIssue.value=smartCN.value ? '上次操作已创建密钥 #'+id+'。当前草稿尚未核对，修改未应用。请按原内容重试，或编辑已有密钥。' : 'Operation created key #'+id+'. Draft not verified. Retry the original request or edit that key.'
     void loadApiKeys()
   }catch {
     if(epoch===formEpoch && pendingSmart.value===op) createIssue.value=smartCN.value ? '尚未确认，请按原内容重试。' : 'Not confirmed. Retry without changing the draft.'
@@ -1580,7 +1585,12 @@ const createGroups = computed(() => {
   const pool = groups.value.filter(g => getKeyGroupProvider(g.platform) === createProvider.value)
   return creatableGroups(pool)
 })
-const readyToCreate = computed(() => !createSmart.value || !!(smartAvailable.value && modernSmart.value && smartDraft.value && validPolicy(smartDraft.value, createGroups.value)))
+const readyToCreate = computed(() => {
+  if (showEditModal.value) return true
+  // An ordinary POST has no operation ID and cannot resolve a smart retry.
+  if (!createSmart.value) return !pendingSmart.value
+  return !!(smartAvailable.value && modernSmart.value && smartDraft.value && validPolicy(smartDraft.value, createGroups.value))
+})
 watch(createSmart, enabled => {
   if (!enabled) { smartDraft.value = undefined; return }
   const picked = createGroups.value.find(g => g.id === formData.value.group_id)
@@ -1992,7 +2002,7 @@ const handleSubmit = async () => {
     if (showEditModal.value && selectedKey.value) {
       const updates: UpdateApiKeyRequest = {
         name: formData.value.name,
-        group_id: groupId,
+        ...(groupId !== selectedKey.value.group_id ? { group_id: groupId } : {}),
         ip_whitelist: ipWhitelist,
         ip_blacklist: ipBlacklist,
         quota: quota,
@@ -2013,6 +2023,11 @@ const handleSubmit = async () => {
       if (createSmart.value && smartDraft.value) {
         if(!owner || !modernSmart.value) return
         const policy=policyPayload(smartDraft.value)
+        const snapshot=createPayload(...args,policy)
+        // In memory only. Do not lose changes made through a teleported
+        // control, browser autofill, or a stale event while saving.
+        const draft=()=>JSON.stringify([formData.value,smartDraft.value,createSmart.value])
+        const submitted=draft()
         const retrying=!!pendingSmart.value
         const op=pendingSmart.value || crypto.randomUUID()
         rememberCreation(owner,op)
@@ -2024,9 +2039,13 @@ const handleSubmit = async () => {
           if (!sameForm()) return
           const status=(e as {status?:number})?.status
           if(!retrying && (status===400 || status===422)){ forgetCreation(owner,op);throw e }
-          if(status===409){createIssue.value=smartCN.value?'本次内容与之前不同，请先核对上次结果。':'The draft changed. Check the last result first.';return}
-          try {id=await smartReceipt(op)} catch {
-            if(sameForm()) createIssue.value=smartCN.value?'未收到创建回执。可按原内容重试，系统会核对同一次创建。':'No receipt. Retry the same draft to check this creation.'
+          if(status===409){createIssue.value=smartCN.value?'与上次创建内容不同或密钥已删除。当前修改未应用，请核对上次结果。':'Request changed or key removed. Draft not applied. Check the last result.';return}
+          try { id=await smartReceipt(op,snapshot) } catch (verificationError) {
+            if(!sameForm()) return
+            const changed=(verificationError as {status?:number})?.status===409
+            createIssue.value=changed
+              ? (smartCN.value?'上次创建内容不同或密钥已删除，当前修改未应用。请核对上次结果。':'The earlier request differs or was deleted. Draft not applied. Check the original result.')
+              : (smartCN.value?'创建结果未确认。请按原内容重试，修改不会自动应用到已有密钥。':'Creation unconfirmed. Retry the same draft. Changes will not update an existing key.')
             return
           }
         }
@@ -2039,6 +2058,10 @@ const handleSubmit = async () => {
           return
         }
         if(!sameForm()) return
+        if (submitted!==draft()) {
+          createIssue.value=smartCN.value?'已按提交时的内容创建密钥 #'+id+'。后续修改未应用，草稿已保留。':'Created key #'+id+' with the original options. Later edits were not applied.'
+          return
+        }
         forgetCreation(owner,op)
       } else {
         await keysAPI.create(...args)

@@ -7,6 +7,16 @@ const ctrl='/api/v1/admin/settings/leyia/smart-keys',key='/api/v1/keys/1/smart',
 async function main(){
  const user=await login('fixture'),other=await login('full')
  const read=()=>request(key,user)
+ if(process.env.RACE){
+   const entry=await read()
+   const move=request(key+'/v2',user,'PUT',{expected_group:32,policy:{...entry.policy,primary:31}})
+   await new Promise(resolve=>setTimeout(resolve,250))
+   const stale=request('/api/v1/keys/1',user,'PUT',{group_id:32},409)
+   await Promise.all([move,stale]);const after=await read()
+   assert.equal(after.base_group_id,31);assert.equal(after.policy.primary,31)
+   await request(key+'/v2',user,'PUT',{expected_group:31,policy:{...after.policy,primary:32}})
+   return
+ }
  if(process.env.UNBOUND){
   const entry=await read()
   assert.equal(entry.base_group_id,0)

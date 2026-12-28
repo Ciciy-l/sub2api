@@ -8,7 +8,7 @@
       <div class="groups">
         <div v-for="g in compatible" :key="g.id" class="candidate" :class="{selected: policy.groups.includes(g.id)}">
           <button type="button" class="pick" :aria-pressed="policy.groups.includes(g.id)" :data-group="g.id"
-            :disabled="locked(g.id) || (!policy.groups.includes(g.id) && policy.groups.length >= 8)"
+            :aria-disabled="locked(g.id)" :disabled="!policy.groups.includes(g.id) && policy.groups.length >= 8"
             @click="choose(g.id)">
             <Icon v-if="locked(g.id)" name="shield" size="sm" class="accent shrink-0" aria-hidden="true" />
             <span v-else class="mark"><Icon v-if="policy.groups.includes(g.id)" name="check" size="xs" :stroke-width="3" /></span>
@@ -19,7 +19,7 @@
             <span v-else class="note">—</span>
           </button>
           <button v-if="g.id!==policy.primary && policy.groups.includes(g.id)" type="button" class="set-base"
-            :aria-label="label('设为基础组', 'Set base group') + ' ' + g.name" @click="policy = {...policy, primary:g.id}">
+            :aria-label="label('设为基础组', 'Set base group') + ' ' + g.name" @click="makeBase(g.id, $event)">
             {{ label('设为基础组','Make base') }}
           </button>
         </div>
@@ -94,7 +94,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Group } from '@/types'
 import { formatPeakRateWindow, hasPeakRate, serverTimezoneLabel } from '@/utils/peak-rate'
@@ -118,6 +118,12 @@ const duplicateNames = computed(() => {
   return duplicates
 })
 const locked = (id: number) => !props.creating && id === policy.value.primary
+function makeBase(id: number, event: MouseEvent) {
+  const row=(event.currentTarget as HTMLElement).closest('.candidate')
+  policy.value={...policy.value, primary:id}
+  // The initiating button disappears and the new base cannot be deselected.
+  nextTick(() => row?.querySelector<HTMLElement>('.pick')?.focus({preventScroll:true}))
+}
 function choose(id: number) {
   if (!locked(id)) policy.value = toggleCandidate(policy.value, id, !!props.creating)
 }
@@ -152,17 +158,19 @@ const summary = computed(() => {
 </script>
 
 <style scoped>
-.policy { container-type: inline-size; display: grid; gap: 18px; color: var(--leyia-ink); font-size: 14px }
+/* Chromium 133 can collapse an inline-size container inside a fieldset
+   when a focused base-group action disappears. Use intrinsic grid sizing. */
+.policy { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; color: var(--leyia-ink); font-size: 14px }
 .line { display:flex; align-items:center; justify-content:space-between; gap:12px }
 h4 { font-weight: 600; line-height: 22px }
 .note { color:var(--leyia-quiet); font-size: 12px; line-height: 1.6 }
 .accent { color:var(--leyia-accent) }
-.groups { display:grid; grid-template-columns: minmax(0,1fr); gap:8px; max-height: 224px; overflow:auto }
+.groups { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 282px), 1fr)); gap:8px; max-height: 224px; overflow:auto }
 .candidate { display:flex; align-items:center; min-width:0; border-radius:11px; border:1px solid var(--leyia-rule) }
 .candidate.selected { border-color: color-mix(in srgb,var(--leyia-accent) 60%,transparent); background:var(--leyia-wash) }
 .candidate:focus-within { outline:2px solid var(--leyia-accent); outline-offset:-2px }
 .pick { display:flex; align-items:center; gap:8px; flex:1; min-width:0; min-height:46px; padding: 8px 12px; font-size:13px; font-weight:500; border-radius:10px }
-.pick:disabled { cursor:default }
+.pick:disabled, .pick[aria-disabled=true] { cursor:default }
 .pick:disabled[aria-pressed=false] { opacity:.5; cursor:not-allowed }
 .mark { flex:none; width:17px; height:17px; border:1px solid var(--leyia-quiet); border-radius:50%; display:grid; place-items:center }
 .selected .mark { color:white; background:#424be6; border-color:#424be6 }
@@ -171,8 +179,8 @@ h4 { font-weight: 600; line-height: 22px }
 .set-base { padding:0 10px 0 0; min-height:44px; font-weight:500 }
 .set-base:hover { text-decoration:underline }
 .scope { display:block; font-size:12px; min-height:32px; color:var(--leyia-accent); text-align:left }
-.options { display:grid; align-items:start; gap:12px; padding-top:14px; border-top:1px solid var(--leyia-rule) }
-@container (min-width: 570px) { .groups { grid-template-columns: repeat(2, minmax(0, 1fr)) } .options { grid-template-columns:1fr 1fr; gap:36px } }
+.options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 267px),1fr)); align-items:start; gap:12px 36px; padding-top:14px; border-top:1px solid var(--leyia-rule) }
+
 summary { cursor:pointer; width:fit-content }
 summary:hover { color:var(--leyia-accent) }
 .cap { align-items:flex-start }

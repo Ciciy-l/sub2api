@@ -68,6 +68,9 @@ func (h *APIKeyHandler) SmartKey(c *gin.Context) {
 			current = p.Primary
 		}
 		switch {
+		case errors.Is(err, smartkey.ErrUnsafeDisable):
+			response.Error(c, 400, "The current base is inactive or unauthorized. Rebind to an accessible group before disabling.")
+			return
 		case errors.Is(err, smartkey.ErrInvalid):
 			response.Error(c, 400, "Choose compatible authorized groups and valid strategy")
 			return
@@ -89,7 +92,13 @@ func (h *APIKeyHandler) SmartKey(c *gin.Context) {
 		response.Error(c, 503, "Report unavailable")
 		return
 	}
-	response.Success(c, gin.H{"available": control.Enabled, "contract": 2, "base_group_id": current, "policy": p, "report": report})
+	result := gin.H{"available": control.Enabled, "contract": 2, "base_group_id": current, "policy": p, "report": report}
+	// Only disclose the type of the key's own retired binding. No catalogue or
+	// unauthorized target is returned. Replacement candidates come from the user's list.
+	if key.Group != nil && key.Group.ID == current && !key.Group.IsActive() {
+		result["inactive_base"] = gin.H{"platform": key.Group.Platform, "subscription_type": key.Group.SubscriptionType}
+	}
+	response.Success(c, result)
 }
 
 func (h *APIKeyHandler) SmartKeyIndex(c *gin.Context) {

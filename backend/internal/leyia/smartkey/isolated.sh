@@ -49,6 +49,17 @@ docker exec -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.c
 sql -c 'UPDATE api_keys SET group_id=NULL WHERE id=1'
 docker exec -e UNBOUND=1 -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.cjs"
 [[ $(sql -c 'SELECT group_id FROM api_keys WHERE id=1') == 32 ]]
+# Hold the credential row (only in this disposable DB) so both requests
+# see the original binding before the smart transaction commits first.
+sql -c 'BEGIN; SELECT id FROM api_keys WHERE id=1 FOR UPDATE; SELECT pg_sleep(2); COMMIT' >/dev/null & holder=$!
+for i in {1..40};do
+  [[ $(sql -c "SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep' AND datname='lab'") == 1 ]] && break
+  sleep .03
+done
+docker exec -e RACE=1 -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/move.cjs"
+wait "$holder"
+[[ $(sql -c "SELECT a.group_id=(k.policy->>'primary')::bigint FROM api_keys a JOIN leyia.smart_keys k ON k.key_id=a.id WHERE a.id=1") == t ]]
+echo 'Legacy group update cannot overwrite a concurrent smart move.'
 # Full policy lookup unavailable: membership remains authoritative.
 for fault in join migration; do
 docker stop -t 10 "$n-app" >/dev/null

@@ -39,13 +39,43 @@ func smartRequest(c *gin.Context) bool {
 	return false
 }
 
-func smartSession(c *gin.Context, body []byte, key int64, model string) string {
-	for _, value := range []string{c.GetHeader("session_id"), c.GetHeader("x-session-id"), c.GetHeader("conversation_id"), gjson.GetBytes(body, "prompt_cache_key").String(), gjson.GetBytes(body, "metadata.user_id").String()} {
-		if value != "" && len(value) <= 512 {
-			return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", key, model, value))))
+// Keep the historical precedence for clients supplying multiple headers.
+// A repeated field containing contradictory IDs is ambiguous, not evidence
+// of a conversation. Both affinity and reporting use this exact decision.
+func explicitSession(c *gin.Context) (string, bool) {
+	for _, name := range []string{"session_id", "x-session-id", "conversation_id"} {
+		var id string
+		for _, raw := range c.Request.Header.Values(name) {
+			v := strings.TrimSpace(raw)
+			if v == "" || len(v) > 512 {
+				continue
+			}
+			if strings.Contains(v, ",") || (id != "" && id != v) {
+				return "", true
+			}
+			id = v
+		}
+		if id != "" {
+			return id, true
 		}
 	}
-	return ""
+	return "", false
+}
+
+func smartSession(c *gin.Context, body []byte, key int64, model string) string {
+	value, found := explicitSession(c)
+	if !found {
+		for _, candidate := range []string{gjson.GetBytes(body, "prompt_cache_key").String(), gjson.GetBytes(body, "metadata.user_id").String()} {
+			if candidate != "" && len(candidate) <= 512 {
+				value = candidate
+				break
+			}
+		}
+	}
+	if value == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", key, model, value))))
 }
 
 // A process-local pseudonym, not a credential or a user identifier. We cannot
@@ -53,19 +83,13 @@ func smartSession(c *gin.Context, body []byte, key int64, model string) string {
 var conversationSalt = func() (s [32]byte) { rand.Read(s[:]); return }()
 
 func smartConversation(c *gin.Context, key int64, model string) string {
-	for _, header := range []string{"conversation_id", "session_id", "x-session-id"} {
-		values := c.Request.Header.Values(header)
-		if len(values) == 0 {
-			continue
-		}
-		if len(values) != 1 || strings.TrimSpace(values[0]) == "" || len(values[0]) > 512 {
-			return ""
-		}
-		mac := hmac.New(sha256.New, conversationSalt[:])
-		fmt.Fprintf(mac, "%d:%d:%s:%s:%s", key, len(model), model, header, values[0])
-		return fmt.Sprintf("%x", mac.Sum(nil))
+	value, _ := explicitSession(c)
+	if value == "" {
+		return ""
 	}
-	return ""
+	mac := hmac.New(sha256.New, conversationSalt[:])
+	fmt.Fprintf(mac, "%d:%d:%s:%s", key, len(model), model, value)
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }
 
 func routeSmart(c *gin.Context, s *service.APIKeyService, subs *service.SubscriptionService, k *service.APIKey) (*service.APIKey, func()) {

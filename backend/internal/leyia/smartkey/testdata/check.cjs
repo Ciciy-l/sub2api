@@ -33,6 +33,20 @@ async function main(){
  const receipt='/api/v1/keys/smart/receipt?operation='+op
  assert.equal((await request(receipt,user)).id,ids[0].id)
  await request(receipt,admin,'GET',null,404)
+ // A GET is informational. A lost response must be verified with the exact
+ // typed creation snapshot, including limits, access controls and custom key.
+ const verify='/api/v1/keys/smart/receipt'
+ const proof=await request(verify,user,'POST',concurrent)
+ assert.equal(proof.verified,true);assert.equal(proof.id,ids[0].id)
+ assert.deepEqual(Object.keys(proof).sort(),['contract','id','verified'])
+ assert.equal((await request(receipt,user)).verified,false)
+ await request(verify,admin,'POST',concurrent,404)
+ for(const change of [{name:'changed'},{quota:1},{expires_in_days:1},{rate_limit_5h:1},{rate_limit_1d:2},{rate_limit_7d:3},
+   {ip_whitelist:['192.0.2.1']},{ip_blacklist:['192.0.2.2']},{custom_key:'synthetic-field-for-comparison'},
+   {group_id:31},{smart_policy:{...concurrent.smart_policy,sticky_minutes:15}},{smart_policy:{...concurrent.smart_policy,allow_higher:false}}]) {
+   await request(verify,user,'POST',{...concurrent,...change},409)
+ }
+ console.log('full receipt comparison, owner and limit mismatch OK')
  console.log('lost reply, same name independent, five concurrent, changed request and receipt owner OK')
  const created=await request('/api/v1/keys',user,'POST',create)
  const detail=await request('/api/v1/keys/'+created.id+'/smart',user)

@@ -233,14 +233,14 @@ func (s *APIKeyService) SaveSmartPolicy(ctx context.Context, e *smartkey.Engine,
 	if move && expected == nil {
 		return smartkey.ErrConflict
 	}
-	if (move || !p.Enabled) && current != 0 {
-		groups, err := s.GetAvailableGroups(ctx, key.UserID)
+	if current != 0 && (move || !p.Enabled) {
+		allowed, err := s.GetAvailableGroups(ctx, key.UserID)
 		if err != nil {
 			return err
 		}
 		var source, target *Group
-		for i := range groups {
-			g := &groups[i]
+		for i := range allowed {
+			g := &allowed[i]
 			if g.ID == current {
 				source = g
 			}
@@ -248,7 +248,15 @@ func (s *APIKeyService) SaveSmartPolicy(ctx context.Context, e *smartkey.Engine,
 				target = g
 			}
 		}
-		if source == nil || !source.IsActive() || (move && !SmartCompatible(source, target)) {
+		// Disabling restores ordinary billing. A retired group is only a
+		// source of type metadata for an explicit move, never a target.
+		if !p.Enabled && (source == nil || !source.IsActive()) {
+			return smartkey.ErrUnsafeDisable
+		}
+		if move && source == nil && key.Group != nil && key.Group.ID == current && !key.Group.IsActive() {
+			source = key.Group
+		}
+		if move && !SmartCompatible(source, target) {
 			return smartkey.ErrInvalid
 		}
 	}
@@ -262,7 +270,15 @@ func (s *APIKeyService) SaveSmartPolicy(ctx context.Context, e *smartkey.Engine,
 	// Even a legacy disable must check that the owner/group have not changed.
 	err := e.SaveChecked(ctx, key.UserID, key.ID, p, current, expected != nil)
 	if move || !p.Enabled {
-		s.InvalidateAuthCacheByKey(ctx, key.Key)
+		// COMMIT can succeed even if the response or subsequent refresh fails.
+		s.invalidateBindingCache(ctx, key.Key)
 	}
 	return err
+}
+
+func (s *APIKeyService) invalidateBindingCache(ctx context.Context, key string) {
+	// A disconnected client must not cancel Redis invalidation.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	s.InvalidateAuthCacheByKey(cleanup, key)
 }

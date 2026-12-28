@@ -2,12 +2,15 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
-	"github.com/lib/pq"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/group"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 // Load only the configured candidates. The interactive catalogue also counts
@@ -66,4 +69,78 @@ func (r *apiKeyRepository) CreateSmart(ctx context.Context, k *service.APIKey, p
 		}
 	}
 	return tx.Commit()
+}
+
+// Serialize with smartkey.SaveChecked. The membership check must be a separate
+// statement AFTER the key lock: the first statement may have waited for a PUT
+// that committed a newer binding or enabled a new policy.
+func (r *apiKeyRepository) updateUserBinding(ctx context.Context, key *service.APIKey, fields service.APIKeyUpdateFields) error {
+	if tx := dbent.TxFromContext(ctx); tx != nil {
+		return r.writeLockedBinding(ctx, tx.Client(), key, fields)
+	}
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = r.writeLockedBinding(dbent.NewTxContext(ctx, tx), tx.Client(), key, fields); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *apiKeyRepository) writeLockedBinding(ctx context.Context, c *dbent.Client, key *service.APIKey, fields service.APIKeyUpdateFields) error {
+	read := func(query string, args []any, dest ...any) error {
+		rows, err := c.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			if err = rows.Err(); err != nil {
+				return err
+			}
+			return sql.ErrNoRows
+		}
+		return rows.Scan(dest...)
+	}
+	var current int64
+	err := read(`SELECT COALESCE(group_id,0) FROM public.api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`, []any{key.ID, key.UserID}, &current)
+	if err == sql.ErrNoRows {
+		return service.ErrAPIKeyNotFound
+	}
+	if err != nil {
+		return err
+	}
+	conflict := infraerrors.Conflict("SMART_PRIMARY_LOCKED", "Binding or policy changed. Reload the key and edit its smart policy.")
+	if current != *fields.ExpectedUserGroup || key.GroupID == nil {
+		return conflict
+	}
+	var table, ledger bool
+	if err = read(`SELECT to_regclass('leyia.smart_keys') IS NOT NULL,to_regclass('leyia.migrations') IS NOT NULL`, nil, &table, &ledger); err != nil {
+		return err
+	}
+	if table {
+		var enabled bool
+		var owner, primary int64
+		err = read(`SELECT enabled,user_id,COALESCE((policy->>'primary')::bigint,0) FROM leyia.smart_keys WHERE key_id=$1 FOR SHARE`, []any{key.ID}, &enabled, &owner, &primary)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if enabled && (owner != key.UserID || primary != current || *key.GroupID != current) {
+			return conflict
+		}
+	} else if ledger {
+		var installed bool
+		if err = read(`SELECT EXISTS(SELECT FROM leyia.migrations WHERE version=5)`, nil, &installed); err != nil {
+			return err
+		}
+		if installed {
+			return smartkey.ErrUnavailable
+		}
+	}
+	// An unchanged group never needs to be written back, even for an old form.
+	fields.GroupID = *key.GroupID != current
+	fields.ExpectedUserGroup = nil
+	return r.updateFields(ctx, key, fields)
 }

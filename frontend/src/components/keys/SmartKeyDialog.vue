@@ -1,8 +1,8 @@
 <template>
   <BaseDialog :show="true" :title="label('智能密钥', 'Smart key') + ' · ' + apiKey.name" width="wide" @close="close">
-    <div class="panel space-y-4" data-testid="smart-key-dialog" :aria-busy="busy">
+    <div ref="panel" class="panel space-y-4" data-testid="smart-key-dialog" :aria-busy="busy">
       <div class="flex items-center justify-between gap-2">
-        <SmartSegments v-model="tab" :label="label('智能密钥','Smart key')" :items="[label('调度设置','Routing'), label('切换记录','Changes')]" class="w-52 max-w-full" />
+        <SmartSegments v-model="tab" :label="label('智能密钥','Smart key')" :items="[label('调度设置','Routing'), label('切换记录','Changes')]" class="min-w-0 w-52 max-w-full" />
         <button type="button" class="refresh" :disabled="busy || !!confirm" @click="refresh">
           <Icon name="refresh" size="sm" />{{ label('刷新','Refresh') }}
         </button>
@@ -15,23 +15,32 @@
             <h4 class="font-semibold">{{ label('启用智能密钥','Enable smart key') }}</h4>
             <p class="hint mt-1">{{ policy.enabled ? label('支持 HTTP 文本和流式对话。图片、语音和 WebSocket 请使用普通密钥。','For HTTP text chats and streams. Use a regular key for images, audio and WebSockets.') : label('普通密钥只使用已绑定的分组。','A regular key uses its assigned group only.') }}</p>
           </div>
-          <SmartSwitch v-model="policy.enabled" :label="label('启用智能密钥','Enable smart key')" :disabled="!available && !original" data-testid="smart-enable" />
+          <SmartSwitch v-model="policy.enabled" :label="label('启用智能密钥','Enable smart key')" :disabled="(!available && !original) || !!inactiveBase" data-testid="smart-enable" />
         </div>
-        <p v-if="!available" class="warning">{{ label('管理员已暂停智能密钥。关闭此开关并保存可恢复普通调用。','Smart keys are paused. Switch off and save to resume regular requests.') }}</p>
-        <div v-if="policy.enabled && moved" class="warning" role="alert">
+        <p v-if="inactiveBase && !original" class="warning">{{ label('绑定组已停用。请先编辑密钥分组，再开启智能密钥。','The assigned group is inactive. Change the group before enabling smart routing.') }}</p>
+        <p v-else-if="!available && !inactiveBase" class="warning">{{ label('管理员已暂停智能密钥。关闭此开关并保存可恢复普通调用。','Smart keys are paused. Switch off and save to resume regular requests.') }}</p>
+        <p v-if="needsReplacement && !available" class="warning" role="alert">{{ label('基础组已停用，智能密钥也已暂停。请联系管理员恢复可用分组或允许改绑。','The base is inactive and smart keys are paused. Contact an administrator to restore access.') }}</p>
+        <div v-else-if="needsReplacement" class="warning" role="alert">
+          {{ label('基础组已停用，不能直接恢复普通调用。请选择兼容的基础组，保存时将移除停用组并保留其余策略。','The base is inactive. Choose a compatible replacement before disabling. Saving removes the retired group and keeps the remaining settings.') }}
+          <div class="flex flex-wrap gap-3">
+            <button type="button" class="link min-h-9" v-for="g in replacements" :key="g.id" @click="replaceInactive(g.id)">{{ label('改绑到','Rebind to') }} {{ g.name }}<span v-if="ratesReady && (rates[g.id] ?? g.rate_multiplier) != null"> · {{ rates[g.id] ?? g.rate_multiplier }}×</span></button>
+            <button v-if="!replacements.length" type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
+          </div>
+        </div>
+        <div v-else-if="policy.enabled && moved" class="warning" role="alert">
           {{ base ? label('密钥已迁至其他组。原策略已暂停，不会自动改用普通计费。','The binding changed. This policy is paused.') : label('密钥已解绑。可以关闭策略后重新绑定，或选择可用基础组修复。','This key is unbound. Turn off routing to rebind, or select a base to repair.') }}
           <button v-if="base && groups.some(g=>g.id===base)" type="button" class="link" @click="adoptBase">{{ label('采用当前绑定组','Use current group') }} · {{ name(base) }}</button>
           <button v-else-if="!base && groups.some(g=>g.id===policy?.primary)" type="button" class="link" @click="repaired=true">{{ label('重新绑定原基础组','Rebind previous base') }} · {{ name(policy.primary) }}</button>
         </div>
         <p v-if="policy.enabled && !moved && policy.primary!==base" class="warning">{{ label('保存后将同时更新基础组和策略','Save to change both base and policy') }} · {{ name(base) }} → {{ name(policy.primary) }}</p>
-        <template v-if="policy.enabled">
+        <template v-if="policy.enabled && !needsReplacement">
           <SmartPolicyFields v-model="policy" :groups="groups" :rates="rates" :missing="!!missing.length" :existing="original" :utc-offset="utcOffset" :rates-ready="ratesReady" />
           <div v-if="missing.length" class="flex flex-wrap gap-3">
             <button type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
             <button v-for="id in missing.filter(id=>id!==policy?.primary)" :key="id" type="button" class="link" @click="policy.groups=policy.groups.filter(g=>g!==id)">{{ label('移除','Remove') }} {{ name(id) }}</button>
           </div>
         </template>
-        <p v-else-if="original" class="warning">{{ base ? label('保存后将清除当前策略，普通请求使用当前绑定组','Saving clears the policy and uses the bound group') + ' · ' + name(base) : label('保存后将清除当前策略。密钥尚未绑定分组，请在编辑页重新绑定。','Saving clears the policy. Assign a group before using this key.') }}</p>
+        <p v-else-if="original && !inactiveBase" class="warning">{{ base ? label('保存后将清除当前策略，普通请求使用当前绑定组','Saving clears the policy and uses the bound group') + ' · ' + name(base) : label('保存后将清除当前策略。密钥尚未绑定分组，请在编辑页重新绑定。','Saving clears the policy. Assign a group before using this key.') }}</p>
         <button v-if="!policy.enabled && !original" type="button" class="link" @click="emit('editGroup')">{{ label('编辑密钥分组','Edit key group') }}</button>
       </fieldset>
       <SmartActivity v-if="report && tab===1" :report="report" :groups="groups" />
@@ -45,7 +54,7 @@
         </template>
         <template v-else>
           <span class="hint mr-auto" role="status">{{ busy ? label('处理中…','Working…') : dirty ? label('尚未保存','Unsaved') : message }}</span>
-          <button type="button" class="btn btn-secondary" :disabled="busy" @click="close">{{ label('关闭','Close') }}</button>
+          <button ref="closeButton" type="button" class="btn btn-secondary" :disabled="busy" @click="close">{{ label('关闭','Close') }}</button>
           <button v-if="tab===0" type="button" class="btn btn-primary" :disabled="!valid || busy || conflict || !dirty" @click="sync('save')">{{ label('保存策略','Save routing') }}</button>
         </template>
       </div>
@@ -54,7 +63,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -62,7 +71,7 @@ import SmartActivity from './SmartActivity.vue'
 import SmartSegments from './SmartSegments.vue'
 import SmartSwitch from './SmartSwitch.vue'
 import SmartPolicyFields from './SmartPolicyFields.vue'
-import { defaultStickyMinutes, eligibleGroups, validPolicy, policyPayload, policyMatches, smartDetail, type SmartPolicy, type SmartReport } from '@/api/smartKeys'
+import { defaultStickyMinutes, eligibleGroups, validPolicy, policyPayload, policyMatches, smartDetail, type SmartPolicy, type SmartReport, type SmartResult } from '@/api/smartKeys'
 import type { ApiKey, Group } from '@/types'
 const props = defineProps<{ apiKey: ApiKey; groups: Group[]; rates: Record<number,number>; initial: boolean; utcOffset?:string; ratesReady?:boolean }>()
 const emit = defineEmits<{ close: []; saved: [enabled: boolean, strategy: SmartPolicy['strategy']]; editGroup: []; reloadGroups: []; synced: [enabled:boolean,strategy:SmartPolicy['strategy'],base:number] }>()
@@ -73,6 +82,34 @@ const report = ref<SmartReport>()
 const available = ref(false)
 const busy = ref(false)
 const original = ref(false)
+const panel = ref<HTMLElement>()
+const closeButton = ref<HTMLButtonElement>()
+let dialog: HTMLElement | null = null
+function trapTab(event: KeyboardEvent) {
+  if (event.key !== 'Tab' || !dialog || event.defaultPrevented) return
+  const items = [...dialog.querySelectorAll<HTMLElement>('button:enabled,input:enabled,summary,select:enabled,a[href],[tabindex="0"]')]
+    .filter(el => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert]'))
+  if (!items.length) { event.preventDefault(); return }
+  const first=items[0], last=items[items.length-1]
+  if (!items.includes(document.activeElement as HTMLElement) || document.activeElement === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  }
+}
+const inactiveBase = ref<SmartResult['inactive_base']>()
+const needsReplacement = computed(() => original.value && !!inactiveBase.value && !repaired.value)
+const replacements = computed(() => props.groups.filter(g=>g.status==='active' && g.id!==base.value &&
+  g.platform===inactiveBase.value?.platform && g.subscription_type===inactiveBase.value?.subscription_type))
+function replaceInactive(id:number) {
+  const p=policy.value
+  if(!p || !available.value || !replacements.value.some(g=>g.id===id)) return
+  const groups=p.groups.filter(g=>g!==base.value)
+  if (!groups.includes(id)) groups.unshift(id)
+  policy.value={...p, enabled:true, primary:id, groups}
+  repaired.value=true
+  error.value=''
+  nextTick(() => panel.value?.querySelector<HTMLElement>('[data-group="' + id + '"]')?.focus({preventScroll:true}))
+}
 const base = ref(0)
 const modern = ref(false)
 const priorBase = ref(0)
@@ -96,6 +133,7 @@ function adoptBase() {
 }
 const opener = document.activeElement as HTMLElement | null
 onUnmounted(() => {
+  dialog?.removeEventListener('keydown',trapTab)
   const target = opener?.isConnected && opener !== document.body ? opener
     : document.querySelector<HTMLElement>('[data-smart-entry="' + props.apiKey.id + '"]')
   target?.focus({preventScroll:true})
@@ -110,7 +148,7 @@ const confirm = ref<'close'|'refresh'|null>(null)
 const dirty = computed(() => !!policy.value && (repaired.value || JSON.stringify(policy.value) !== baseline.value))
 const valid = computed(() => {
   const p = policy.value
-  if (!p) return false
+  if (!p || needsReplacement.value) return false
   return modern.value && (p.enabled ? available.value && !moved.value && validPolicy(p,props.groups) : original.value)
 })
 function close() {
@@ -161,6 +199,7 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
       return
     }
     available.value = result.available
+    inactiveBase.value=result.inactive_base
     base.value=actualBase
     priorBase.value=p.primary
     repaired.value=false
@@ -168,7 +207,7 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
     if (!p.enabled) {p.primary=actualBase;p.groups=actualBase?[actualBase]:[]}
     conflict.value = false
     baseline.value = JSON.stringify(p)
-    if (mode==='open' && props.initial && !original.value && available.value) p.enabled = true
+    if (mode==='open' && props.initial && !original.value && available.value && !inactiveBase.value) p.enabled = true
     policy.value = p
     uncertain.value=undefined
     if (check) {
@@ -177,6 +216,12 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
     }
   } catch (e) {
     const status = (e as {status?:number})?.status
+    if (write && (status===400 || status===403 || status===422)) {
+      error.value = !policy.value?.enabled
+        ? label('无法停用。请先核对基础组状态与权限，改绑到可用组后再试。','Cannot disable. Check access and rebind to an active group first.')
+        : label('策略未保存，请检查组权限、订阅和设置。','Not saved. Check group access, subscription and settings.')
+      return
+    }
     if (write) {
       conflict.value = true
       if (status !== 409 && policy.value) uncertain.value = policyPayload(policy.value)
@@ -184,16 +229,25 @@ async function sync(mode: 'load'|'save'|'report'|'open') {
     error.value = status === 409 ? label('策略已在其他地方修改。请刷新后重新编辑。','Policy changed elsewhere. Refresh before editing.')
       : write ? label('无法确认保存结果。修改已保留，请刷新核对。','Could not confirm the save. Your draft is intact. Refresh to verify.')
       : label('读取失败，请重试。','Could not load. Retry.')
-  } finally { busy.value = false }
+  } finally {
+    busy.value = false
+    // Saving disables the focused button. Chromium then puts focus on body.
+    await nextTick()
+    if (mode !== 'open' && document.activeElement === document.body) closeButton.value?.focus({preventScroll:true})
+  }
 }
-onMounted(() => sync('open'))
+onMounted(() => {
+  dialog=panel.value?.closest<HTMLElement>('[role="dialog"]') ?? null
+  dialog?.addEventListener('keydown',trapTab)
+  void sync('open')
+})
 </script>
 
 <style scoped>
 .panel { color:var(--leyia-ink); font-size:14px }
 .hint, .link { font-size:12px; line-height:1.6; color:var(--leyia-quiet) }
 .link, .refresh { color:var(--leyia-accent); font-weight:500 }
-.refresh { display:inline-flex; align-items:center; gap:6px; min-height:36px; font-size:13px; padding:0 6px; border-radius:8px }
+.refresh { flex:none; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; min-height:36px; font-size:13px; padding:0 6px; border-radius:8px }
 .refresh:disabled { opacity:.5; cursor:not-allowed }
 .warning { font-size:13px; padding:10px 12px; border-radius:10px; @apply bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200 }
 </style>

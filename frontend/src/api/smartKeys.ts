@@ -1,4 +1,4 @@
-import type { Group } from '@/types'
+import type { CreateApiKeyRequest, Group } from '@/types'
 import { apiClient } from './client'
 export type Strategy = 'cost' | 'health' | 'speed' | 'balanced' | 'custom'
 export const stickyMinuteOptions = [5, 10, 15] as const
@@ -23,7 +23,7 @@ export interface SmartReport {
   shares: {group: number; count: number}[]
   recent: {from?: number; time: string; group: number; status: number; model: string; reason: string; strategy: Strategy; rate: number; saving: number | null}[]
 }
-export interface SmartResult { contract?: number; base_group_id?: number; policy: SmartPolicy; available: boolean; report: SmartReport }
+export interface SmartResult { inactive_base?: Pick<Group, 'platform' | 'subscription_type'>; contract?: number; base_group_id?: number; policy: SmartPolicy; available: boolean; report: SmartReport }
 export async function smartIndex(ids: number[], signal: AbortSignal) {
   const params = new URLSearchParams()
   ids.forEach(id => params.append('id', String(id)))
@@ -97,8 +97,14 @@ export function toggleCandidate(p: SmartPolicy, id: number, creating: boolean) {
   return { ...p, groups, primary }
 }
 
-export async function smartReceipt(operation: string) {
-  const {data} = await apiClient.get<{contract:number;id:number}>('/keys/smart/receipt', {params:{operation}})
-  if (data.contract !== 2 || !Number.isSafeInteger(data.id)) throw new Error('Invalid smart receipt')
+export async function smartReceipt(operation: string, snapshot?: CreateApiKeyRequest & {smart_policy?: SmartPolicy}) {
+  type Receipt = {contract:number;id:number;verified?:boolean}
+  const path = '/keys/smart/receipt'
+  const { data } = snapshot
+    ? await apiClient.post<Receipt>(path, { ...snapshot, smart_request_id:operation })
+    : await apiClient.get<Receipt>(path, {params:{operation}})
+  if (data.contract !== 2 || !Number.isSafeInteger(data.id) || data.id <= 0 || (snapshot && data.verified !== true)) {
+    throw new Error('Unverified smart receipt')
+  }
   return data.id
 }

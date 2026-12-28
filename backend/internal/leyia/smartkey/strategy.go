@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+var ErrUnsafeDisable = errors.New("current base group is unavailable for ordinary billing")
 var ErrInvalid = errors.New("invalid smart key policy")
 var ErrConflict = errors.New("revision conflict")
 var ErrUnavailable = errors.New("smart routing unavailable")

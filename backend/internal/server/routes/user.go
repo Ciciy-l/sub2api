@@ -83,6 +83,9 @@ func RegisterUserRoutes(
 		keys := authenticated.Group("/keys")
 		{
 			keys.GET("", h.APIKey.List)
+			keys.GET("/smart", h.APIKey.SmartKeyIndex)
+			keys.GET("/:id/smart", h.APIKey.SmartKey)
+			keys.PUT("/:id/smart", h.APIKey.SmartKey)
 			keys.GET("/:id", h.APIKey.GetByID)
 			keys.POST("", h.APIKey.Create)
 			keys.PUT("/:id", h.APIKey.Update)
@@ -154,6 +157,7 @@ func RegisterUserRoutes(
 		monitorV2.Use(panelRateLimiter.Heavy())
 		monitorV2.Use(channelMonitorModeV2Guard(settingService))
 		{
+			monitorV2.GET("/official-status", h.ChannelMonitorV2.OfficialStatus)
 			monitorV2.GET("/dimensions", h.ChannelMonitorV2.Dimensions)
 			monitorV2.GET("/snapshot", h.ChannelMonitorV2.Snapshot)
 			monitorV2.GET("/models", h.ChannelMonitorV2.Models)

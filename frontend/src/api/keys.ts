@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from './client'
+import type { SmartPolicy } from './smartKeys'
 import type { ApiKey, CreateApiKeyRequest, UpdateApiKeyRequest, PaginatedResponse } from '@/types'
 
 /**
@@ -65,9 +66,11 @@ export async function create(
   ipBlacklist?: string[],
   quota?: number,
   expiresInDays?: number,
-  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number }
+  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
+  smartPolicy?: SmartPolicy
 ): Promise<ApiKey> {
-  const payload: CreateApiKeyRequest = { name }
+  const payload: CreateApiKeyRequest & {smart_policy?: SmartPolicy} = { name }
+  if (smartPolicy) payload.smart_policy = smartPolicy
   if (groupId !== undefined) {
     payload.group_id = groupId
   }

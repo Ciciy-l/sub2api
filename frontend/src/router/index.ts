@@ -176,6 +176,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/help/:topic?', name: 'HelpDesk', component: () => import('@/features/insights/HelpView.vue'),
+    meta: {requiresAuth:true,title:'Help',titleKey:'nav.helpDesk'}
+  },
+  {
+    path: '/billing', name: 'BillingCenter', component: () => import('@/features/connect/BillingView.vue'),
+    meta: { requiresAuth: true, title:'Billing', titleKey:'nav.billingCenter' }
+  },
+  {
+    path: '/connect/:manager(cc-switch|magpie)?', name: 'Connect', component: () => import('@/features/connect/ConnectView.vue'),
+    meta: { requiresAuth: false, title: 'Connect', titleKey: 'nav.connect' }
+  },
+  {
     path: '/model-plaza',
     name: 'ModelPlaza',
     component: () => import('@/views/ModelPlazaView.vue'),
@@ -840,6 +852,10 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   // If route doesn't require auth, allow access
+  if (to.name === 'Connect' && appStore.backendModeEnabled && !authStore.isAdmin) {
+    next('/login')
+    return
+  }
   if (!requiresAuth) {
     // If already authenticated and trying to access login/register, redirect to appropriate dashboard
     if (authStore.isAuthenticated && (to.path === '/login' || to.path === '/register')) {
@@ -931,12 +947,19 @@ router.beforeEach(async (to, _from, next) => {
   // 公共设置可能尚未加载（App.vue 的 onMounted 异步拉取晚于首次导航，且纯静态部署
   // 无 __APP_CONFIG__ 注入）。此时 cachedPublicSettings 为空会把 payment/risk_control
   // 误判为“未启用”而错误拦截，故这里先确保设置加载完成。
-  if ((to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
+  const channelFlag = to.path === '/monitor' ? 'channel_monitor_enabled'
+    : to.path === '/available-channels' ? 'available_channels_enabled' : null
+  if ((channelFlag || to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
     try {
       await appStore.fetchPublicSettings()
     } catch (error) {
       console.warn('Failed to load public settings in route guard', error)
     }
+  }
+
+  if (channelFlag && appStore.publicSettingsLoaded && appStore.cachedPublicSettings?.[channelFlag] === false) {
+    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    return
   }
 
   // Only an explicit value from successfully loaded settings can disable a route.
@@ -972,6 +995,7 @@ router.beforeEach(async (to, _from, next) => {
   // 简易模式下限制访问某些页面
   if (authStore.isSimpleMode) {
     const restrictedPaths = [
+      '/billing',
       '/admin/subscriptions',
       '/admin/redeem',
       '/subscriptions',

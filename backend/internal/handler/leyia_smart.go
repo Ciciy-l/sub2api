@@ -1,0 +1,105 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/gin-gonic/gin"
+)
+
+func (h *APIKeyHandler) SmartKey(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Authentication required")
+		return
+	}
+	user := subject.UserID
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(c, 400, "Invalid key ID")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	key, err := h.apiKeyService.GetByID(ctx, id)
+	if err != nil || key == nil || key.UserID != user {
+		response.Error(c, 404, "Key not found")
+		return
+	}
+	e := smartkey.Current()
+	control, err := e.Control()
+	if err != nil {
+		response.Error(c, 503, "Smart keys unavailable")
+		return
+	}
+	if c.Request.Method == http.MethodPut {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+		var input struct {
+			Policy *smartkey.Policy `json:"policy"`
+		}
+		if c.ShouldBindJSON(&input) != nil || input.Policy == nil {
+			response.Error(c, 400, "Invalid policy")
+			return
+		}
+		p := *input.Policy
+		err = h.apiKeyService.ValidateSmartPolicy(ctx, key, p)
+		if err == nil {
+			err = e.Save(ctx, user, id, p)
+		}
+		switch {
+		case errors.Is(err, smartkey.ErrInvalid):
+			response.Error(c, 400, "Choose compatible authorized groups and valid strategy")
+			return
+		case errors.Is(err, smartkey.ErrConflict):
+			response.Error(c, 409, "Primary group or policy changed. Reload and retry.")
+			return
+		case err != nil:
+			response.Error(c, 503, "Unable to save. Reload before retrying.")
+			return
+		}
+	}
+	p, err := e.Read(ctx, user, id)
+	if err != nil {
+		response.Error(c, 503, "Smart keys unavailable")
+		return
+	}
+	report, err := e.Report(ctx, user, id)
+	if err != nil {
+		response.Error(c, 503, "Report unavailable")
+		return
+	}
+	response.Success(c, gin.H{"available": control.Enabled, "policy": p, "report": report})
+}
+
+func (h *APIKeyHandler) SmartKeyIndex(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Authentication required")
+		return
+	}
+	e := smartkey.Current()
+	control, err := e.Control()
+	if err != nil {
+		response.Error(c, 503, "Smart keys unavailable")
+		return
+	}
+	active := map[int64]string{}
+	for _, id := range c.QueryArray("id") {
+		k, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			continue
+		}
+		if p, on := e.Active(subject.UserID, k); on {
+			active[k] = p.Strategy
+		}
+	}
+	response.Success(c, gin.H{"available": control.Enabled, "active": active})
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/hooks"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -724,6 +725,9 @@ func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usage
 	usageCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()
 
+	if hooks.Enabled() && isForcedUsageBillingRequestID(usageLog.RequestID) {
+		usageCtx = hooks.Exclude(usageCtx)
+	}
 	if writer, ok := repo.(usageLogBestEffortWriter); ok {
 		if err := writer.CreateBestEffort(usageCtx, usageLog); err != nil {
 			logger.LegacyPrintf(logKey, "Create usage log failed: %v", err)
@@ -735,6 +739,7 @@ func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usage
 				// usageCtx 已耗尽（best-effort 入队阻塞到期限）：换新的 detached 窗口，避免兜底必然失败。
 				var fallbackCancel context.CancelFunc
 				fallbackCtx, fallbackCancel = detachedBillingContext(context.Background())
+				fallbackCtx = hooks.Copy(usageCtx, fallbackCtx)
 				defer fallbackCancel()
 			}
 			if _, syncErr := repo.Create(fallbackCtx, usageLog); syncErr != nil {
@@ -1023,7 +1028,9 @@ func (s *GatewayService) recordUsageMultipliers(ctx context.Context, apiKey *API
 	}
 	if apiKey.GroupID != nil && apiKey.Group != nil {
 		multiplier = apiKey.Group.RateMultiplier
-		if user != nil {
+		if q := apiKey.Group.smartPrice; q != nil {
+			multiplier, pricingAt = q.base, q.at
+		} else if user != nil {
 			multiplier = s.ResolveUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, multiplier)
 		}
 	}

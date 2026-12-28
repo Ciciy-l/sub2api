@@ -155,10 +155,17 @@
           </template>
 
           <template #cell-group="{ row }">
+            <button v-if="(smartAvailable || activeSmart[row.id]) && row.group_id" type="button"
+              class="mb-1 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium"
+              :class="activeSmart[row.id] ? 'border-primary-400 text-primary-600 dark:text-primary-300' : 'border-gray-200 text-gray-500 dark:border-gray-600 dark:text-gray-400'"
+              @click="showSmart(row)">
+              <span v-if="activeSmart[row.id]" class="h-1.5 w-1.5 rounded-full bg-primary-500"></span>
+              {{ activeSmart[row.id] ? (smartCN ? '智能密钥' : 'Smart key') : (smartCN ? '智能选组' : 'Smart routing') }}
+            </button>
             <div class="group/dropdown relative">
               <button
                 :ref="(el) => setGroupButtonRef(row.id, el)"
-                @click="openGroupSelector(row)"
+                @click="activeSmart[row.id] ? showSmart(row) : openGroupSelector(row)"
                 class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
                 :title="t('keys.clickToChangeGroup')"
               >
@@ -233,6 +240,7 @@
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
+              <p v-if="row.quota > 0 && row.quota_used >= row.quota * 0.8" class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{t('nav.lowQuota')}}</p>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
                 <div class="flex items-center gap-1.5">
@@ -405,7 +413,7 @@
             <div class="flex items-center gap-1">
               <!-- Use Key Button -->
               <button
-                @click="openUseKeyModal(row)"
+                @click="useSelectedKey(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400"
               >
                 <Icon name="terminal" size="sm" />
@@ -476,9 +484,10 @@
       </template>
     </TablePageLayout>
 
+    <SmartKeyDialog v-if="smartTarget" :key="smartTarget.id" :api-key="smartTarget" :groups="groups" :rates="userGroupRates" :initial="smartInitial" @close="smartTarget = undefined" @saved="loadApiKeys" />
     <!-- Create/Edit Modal -->
     <BaseDialog
-      :show="showCreateModal || showEditModal"
+      :show="(showCreateModal || showEditModal) && !smartTarget"
       :title="showEditModal ? t('keys.editKey') : t('keys.createKey')"
       width="normal"
       @close="closeModals"
@@ -549,6 +558,7 @@
           <Select
             :key="showEditModal ? 'edit' : createProvider"
             id="key-form-group"
+            :disabled="editSmart"
             :aria-label="t('keys.groupLabel')"
             v-model="formData.group_id"
             :options="formGroupOptions"
@@ -591,6 +601,23 @@
           </Select>
         </div>
 
+        <section v-if="!showEditModal && smartAvailable && formData.group_id" class="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-semibold">{{ smartCN ? '密钥模式' : 'Key mode' }}</span>
+            <div class="flex rounded-lg bg-gray-100 p-1 text-sm dark:bg-dark-700">
+              <button v-for="option in [false,true]" :key="String(option)" type="button" class="rounded-md px-3 py-1.5 disabled:opacity-50" :class="createSmart === option ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-800 dark:text-primary-300' : ''" :aria-pressed="createSmart === option" :disabled="option && !canConfigure" @click="createSmart = option">{{ option ? (smartCN ? '智能密钥' : 'Smart') : (smartCN ? '普通密钥' : 'Regular') }}</button>
+            </div>
+          </div>
+          <p v-if="!canConfigure" class="text-xs text-gray-500">{{ smartCN ? '智能模式需要至少两个同平台、同计费类型的可用分组。' : 'Smart routing needs two compatible groups.' }}</p>
+          <template v-if="createSmart && smartDraft">
+            <p class="text-xs leading-5 text-gray-500">{{ smartCN ? '支持 HTTP 文本和流式对话。切换主组会重置候选与策略。' : 'For HTTP text and streaming. Changing the primary resets the policy.' }}</p>
+            <SmartPolicyFields v-model="smartDraft" :groups="groups" :rates="userGroupRates" />
+          </template>
+        </section>
+        <section v-if="showEditModal && selectedKey && (editSmart || (smartAvailable && canConfigure))" class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gray-50 p-3 text-sm dark:bg-dark-700">
+          <span class="max-w-xs text-xs leading-5 text-gray-500 dark:text-gray-400">{{ editSmart ? (smartCN ? '智能选组已开启。更换主组前请先关闭智能选组。' : 'Disable routing before changing the primary.') : (smartCN ? '策略独立保存，使用当前已保存的分组。' : 'Routing uses the saved primary group.') }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="selectedKey.group_id !== formData.group_id" @click="showSmart(selectedKey, !editSmart)">{{ editSmart ? (smartCN ? '编辑智能策略' : 'Edit routing') : (smartCN ? '启用智能选组' : 'Enable routing') }}</button>
+        </section>
         <!-- Custom Key Section (only for create) -->
         <div v-if="!showEditModal" class="space-y-3">
           <div class="flex items-center justify-between">
@@ -1000,7 +1027,7 @@
           <button
             form="key-form"
             type="submit"
-            :disabled="submitting"
+            :disabled="submitting || !readyToCreate"
             class="btn btn-primary"
             data-tour="key-form-submit"
           >
@@ -1029,7 +1056,7 @@
                 ? t('keys.saving')
                 : showEditModal
                   ? t('common.update')
-                  : t('common.create')
+                  : createSmart ? (smartCN ? '创建智能密钥' : 'Create smart key') : t('common.create')
             }}
           </button>
         </div>
@@ -1078,17 +1105,6 @@
       :danger="true"
       @confirm="resetRateLimitUsage"
       @cancel="showResetRateLimitDialog = false"
-    />
-
-    <!-- Use Key Modal -->
-    <UseKeyModal
-      :show="showUseKeyModal"
-      :api-key="selectedKey?.key || ''"
-      :base-url="publicSettings?.api_base_url || ''"
-      :platform="selectedKey?.group?.platform || null"
-      :claude-code-only="selectedKey?.group?.claude_code_only || false"
-      :allow-messages-dispatch="selectedKey?.group?.allow_messages_dispatch || false"
-      @close="closeUseKeyModal"
     />
 
     <!-- CC Switch import options -->
@@ -1208,7 +1224,21 @@
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
-const { t } = useI18n()
+import SmartKeyDialog from '@/components/keys/SmartKeyDialog.vue'
+import { smartIndex, newSmartPolicy, eligibleGroups, validPolicy, type Strategy, type SmartPolicy } from '@/api/smartKeys'
+import SmartPolicyFields from '@/components/keys/SmartPolicyFields.vue'
+const { t, locale } = useI18n()
+const smartCN = computed(() => locale?.value?.startsWith('zh'))
+const smartAvailable = ref(false)
+const activeSmart = ref<Record<number, Strategy>>({})
+const smartTarget = ref<ApiKey>()
+const smartDraft = ref<SmartPolicy>()
+const createSmart = ref(false)
+const smartInitial = ref(false)
+function showSmart(key: ApiKey, initial = false) {
+  smartTarget.value = key
+  smartInitial.value = initial
+}
 import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -1221,7 +1251,7 @@ import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 	import Select from '@/components/common/Select.vue'
 	import SearchInput from '@/components/common/SearchInput.vue'
 	import Icon from '@/components/icons/Icon.vue'
-	import UseKeyModal from '@/components/keys/UseKeyModal.vue'
+	import { handoffKey } from '@/features/connect/keyContext'
 	import EndpointPopover from '@/components/keys/EndpointPopover.vue'
 	import GroupBadge from '@/components/common/GroupBadge.vue'
 	import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
@@ -1233,11 +1263,11 @@ import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
-import {
-  CC_SWITCH_USAGE_SCRIPT,
-  buildCcSwitchImportDeeplink,
-  type CcSwitchClientType
-} from '@/utils/ccswitchImport'
+import type { CcSwitchClientType } from '@/utils/ccswitchImport'
+import { selection } from '@/features/connect/clients'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+const connectRouter = useRouter()
 
 // Helper to format date for datetime-local input
 const formatDateTimeLocal = (isoDate: string): string => {
@@ -1404,7 +1434,6 @@ const showEditModal = ref(false)
 const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
 const showResetRateLimitDialog = ref(false)
-const showUseKeyModal = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
 const selectingCodexTransport = computed(() => pendingCcsRow.value?.group?.platform === 'openai')
@@ -1496,6 +1525,13 @@ const statusOptions = computed(() => [
   { value: 'inactive', label: t('common.inactive') }
 ])
 
+const editSmart = computed(() => showEditModal.value && !!selectedKey.value && !!activeSmart.value[selectedKey.value.id])
+const canConfigure = computed(() => eligibleGroups(groups.value, formData.value.group_id).length >= 2)
+const readyToCreate = computed(() => !createSmart.value || !!(smartAvailable.value && smartDraft.value && smartDraft.value.primary === formData.value.group_id && validPolicy(smartDraft.value, groups.value)))
+watch([createSmart, () => formData.value.group_id], ([enabled, primary]) => {
+  if (!enabled || !primary) { smartDraft.value = undefined; return }
+  if (smartDraft.value?.primary !== primary) smartDraft.value = newSmartPolicy(primary)
+}, { flush: 'sync' })
 const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
   if (key.status === 'quota_exhausted' || key.status === 'expired') {
     return status === 'active'
@@ -1635,6 +1671,9 @@ const loadApiKeys = async () => {
     })
     if (signal.aborted) return
     apiKeys.value = response.items
+    void smartIndex(response.items.map(k => k.id), signal).then(result => {
+      if (!signal.aborted) { smartAvailable.value = result.available; activeSmart.value = result.active }
+    }).catch(() => { if (!signal.aborted) smartAvailable.value = false })
     handleSelectionChange(selectedIds.value)
     pagination.value.total = response.total
     pagination.value.pages = response.pages
@@ -1696,14 +1735,15 @@ const loadPublicSettings = async () => {
   }
 }
 
-const openUseKeyModal = (key: ApiKey) => {
-  selectedKey.value = key
-  showUseKeyModal.value = true
-}
-
-const closeUseKeyModal = () => {
-  showUseKeyModal.value = false
-  selectedKey.value = null
+function useSelectedKey(key: ApiKey) {
+  const owner = useAuthStore().user?.id
+  if (!owner || key.user_id !== owner || key.status !== 'active') {
+    appStore.showError(t('keys.failedToLoad'))
+    return
+  }
+  selection.value = undefined
+  const clear = handoffKey(owner, key.id)
+  void connectRouter.push('/connect').finally(clear)
 }
 
 const handlePageChange = (page: number) => {
@@ -1832,6 +1872,7 @@ const confirmDelete = (key: ApiKey) => {
 }
 
 const handleSubmit = async () => {
+  if (submitting.value || !readyToCreate.value) return
   // Validate group_id is required
   if (formData.value.group_id === null) {
     appStore.showError(t('keys.groupRequired'))
@@ -1914,7 +1955,8 @@ const handleSubmit = async () => {
         ipBlacklist,
         quota,
         expiresInDays,
-        rateLimitData
+        rateLimitData,
+        ...(createSmart.value && smartDraft.value ? [smartDraft.value] : [])
       )
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
@@ -1954,6 +1996,7 @@ const handleDelete = async () => {
 }
 
 const closeModals = () => {
+  createSmart.value = false
   showCreateModal.value = false
   showEditModal.value = false
   selectedKey.value = null
@@ -2055,33 +2098,10 @@ const importToCcswitch = (row: ApiKey) => {
 }
 
 const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = publicSettings.value?.api_base_url || window.location.origin
-  const platform = row.group?.platform || 'anthropic'
-
-  const usageScript = CC_SWITCH_USAGE_SCRIPT
-  const providerName = (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api'
-  const deeplink = buildCcSwitchImportDeeplink({
-    baseUrl,
-    platform,
-    clientType,
-    providerName,
-    apiKey: row.key,
-    usageScript
-  })
-
-  try {
-    window.open(deeplink, '_self')
-
-    // Check if the protocol handler worked by detecting if we're still focused
-    setTimeout(() => {
-      if (document.hasFocus()) {
-        // Still focused means the protocol handler likely failed
-        appStore.showError(t('keys.ccSwitchNotInstalled'))
-      }
-    }, 100)
-  } catch (error) {
-    appStore.showError(t('keys.ccSwitchNotInstalled'))
-  }
+  selection.value = { model: '', group: row.group?.name || '', platform: row.group?.platform || '',
+    client: clientType.startsWith('codex') ? 'codex' : clientType === 'gemini' ? 'gemini' : 'claude',
+    ws: clientType === 'codex-websocket', owner: useAuthStore().user?.id }
+  void connectRouter.push('/connect')
 }
 
 const handleCcsClientSelect = (clientType: CcSwitchClientType) => {

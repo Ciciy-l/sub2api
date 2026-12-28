@@ -53,7 +53,7 @@
           'cursor-pointer': clickableRows,
           'border-primary-300 bg-primary-50/40 dark:border-primary-700 dark:bg-primary-900/10': selectable && isRowSelected(row, index)
         }"
-        @click="clickableRows && emit('rowClick', row)"
+        @click="clickableRows && !($event.target as Element).closest('button,a,input,select,textarea,[role=button]') && !windowSelection() && emit('rowClick', row)"
       >
         <div class="space-y-3">
           <div v-if="selectable" class="flex justify-end">
@@ -218,7 +218,7 @@
               'cursor-pointer': clickableRows,
               'bg-primary-50/40 dark:bg-primary-900/10': selectable && isRowSelected(item.row, item.index)
             }"
-            @click="clickableRows && emit('rowClick', item.row)"
+            @click="clickableRows && !($event.target as Element).closest('button,a,input,select,textarea,[role=button]') && !windowSelection() && emit('rowClick', item.row)"
           >
             <td v-if="selectable" class="w-11 min-w-11 px-3 py-4 text-center">
               <input
@@ -276,6 +276,7 @@ const isDesktopViewport = ref(
   typeof window === 'undefined' ? true : window.matchMedia(desktopViewportQuery).matches
 )
 
+const windowSelection = () => !!window.getSelection()?.toString()
 const emit = defineEmits<{
   sort: [key: string, order: 'asc' | 'desc']
   rowClick: [row: any]

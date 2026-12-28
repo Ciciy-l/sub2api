@@ -14,19 +14,28 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => appStoreMocks }))
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
+import enDashboard from '@/i18n/locales/en/dashboard'
+import zhDashboard from '@/i18n/locales/zh/dashboard'
 import UsageTable from '../UsageTable.vue'
+import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 
 let locale: 'en' | 'zh' = 'en'
 const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
+    'usage.upstreamAttempts': enDashboard.usage.upstreamAttempts,
+    'usage.finalUpstreamBytes': enDashboard.usage.finalUpstreamBytes,
+    'usage.requestBodyBytes': enDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
   },
   zh: {
+    'usage.upstreamAttempts': zhDashboard.usage.upstreamAttempts,
+    'usage.finalUpstreamBytes': zhDashboard.usage.finalUpstreamBytes,
+    'usage.requestBodyBytes': zhDashboard.usage.requestBodyBytes,
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
   },
@@ -148,6 +157,158 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it.each([[null, '—'], [0, '0 B'], [42, '42 B'], [1024, '1 KiB'], [1536, '1.5 KiB'], [1572864, '1.5 MiB']] as const)(
+    'shows payload %s on focus and touch', async (bytes, label) => {
+      const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', request_body_bytes: bytes }
+      const wrapper = mount(UsageTable, {
+        props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+        global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      })
+      const trigger = wrapper.get('button.group.relative')
+      await trigger.trigger('focus')
+      if (bytes == null) expect(wrapper.find('[data-testid="request-metrics"] .font-medium.text-white').exists()).toBe(false)
+      else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
+      await trigger.trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+      await trigger.trigger('click')
+      if (bytes == null) expect(wrapper.find('[data-testid="request-metrics"] .font-medium.text-white').exists()).toBe(false)
+      else expect(wrapper.get('[role="tooltip"]').text()).toContain(label)
+      wrapper.unmount()
+    }
+  )
+
+  it.each(['zh', 'en'] as const)('renders a single localized size in both usage tables (%s)', async (language) => {
+    const previous = locale
+    locale = language
+    try {
+      const label = language === 'zh' ? '请求体大小' : 'Request body size'
+      for (const admin of [false, true]) {
+        const row = { ...baseImageRow, image_count: 0, billing_mode: 'token' }
+        const wrapper = mount(UsageTable, {
+          props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }], showAccountBilling: admin, showUpstreamEndpoint: admin, flat: admin },
+          global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+        })
+        const trigger = wrapper.get('button.group.relative')
+        await trigger.trigger('mouseenter')
+        expect(wrapper.get('[role="tooltip"]').text()).not.toContain(label)
+        await trigger.trigger('mouseleave')
+        await wrapper.setProps({ data: [{ ...row, request_body_bytes: 159 }] })
+        await wrapper.get('button.group.relative').trigger('focus')
+        const tip = wrapper.get('[role="tooltip"] .whitespace-nowrap')
+        expect(tip.text().split(label)).toHaveLength(2)
+        expect(tip.get('[data-testid="request-metrics"] .font-medium.text-white').element.parentElement?.textContent).toBe(label + '159 B')
+        wrapper.unmount()
+      }
+    } finally {
+      locale = previous
+    }
+  })
+
+  it.each(['zh', 'en'] as const)('limits observed requests to the selected audience, including images (%s)', async (language) => {
+    const previous = locale
+    locale = language
+    try {
+      const labels = (language === 'zh' ? zhDashboard : enDashboard).usage
+      for (const image of [false, true]) {
+        for (const admin of [false, true]) {
+          const row = { ...baseImageRow, image_count: image ? 2 : 0, billing_mode: image ? 'image' : 'token',
+            request_body_bytes: 153, upstream_attempts: 3, upstream_request_body_bytes: 0 }
+          const wrapper = mount(UsageTable, {
+            props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }], showUpstreamMetrics: admin },
+            global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+          })
+          await wrapper.get('button.group.relative').trigger('click')
+          const metrics = wrapper.get('[data-testid="request-metrics"]')
+          for (const row of metrics.findAll('div')) {
+            expect(row.get('span:first-child').classes()).toContain('text-gray-400')
+            expect(row.get('span:last-child').classes()).toEqual(['font-medium', 'text-white'])
+          }
+          const values = metrics.text()
+          expect(values).toContain(labels.requestBodyBytes + '153 B')
+          if (admin) {
+            expect(values).toContain(labels.upstreamAttempts + '3')
+            expect(values).toContain(labels.finalUpstreamBytes + '0 B')
+          } else {
+            expect(values).not.toContain(labels.upstreamAttempts)
+            expect(values).not.toContain(labels.finalUpstreamBytes)
+          }
+          await wrapper.get('button.group.relative').trigger('blur')
+          await wrapper.setProps({ data: [{ ...row, request_body_bytes: null, upstream_attempts: 0, upstream_request_body_bytes: null }] })
+          if (image) expect(wrapper.find('button.group.relative').exists()).toBe(false)
+          else await wrapper.get('button.group.relative').trigger('focus')
+          expect(wrapper.find('[data-testid="request-metrics"]').exists()).toBe(false)
+          wrapper.unmount()
+        }
+      }
+    } finally {
+      locale = previous
+    }
+  })
+
+  it('renders cache details by default for admin and user tables', async () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 4, output_tokens: 746, cache_read_tokens: 54827, cache_creation_tokens: 4069 }
+    const options = {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    }
+    const adminTable = mount(UsageTable, options)
+    expect(adminTable.get('[data-testid="cache-lines"]').classes()).toContain('flex-col')
+    expect(adminTable.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(true)
+    await adminTable.find('.group.relative').trigger('mouseenter')
+    expect(adminTable.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(true)
+    adminTable.unmount()
+
+    const userTable = mount(UsageTable, {
+      ...options,
+      slots: {
+        'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }),
+        'cache-read-tooltip': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow, variant: 'detail' }),
+      },
+    })
+    const badge = userTable.get('[data-testid="cache-read-ratio-badge"]')
+    expect(badge.text()).toContain('93.08%')
+    expect(badge.element.previousElementSibling?.textContent).toBe('54.8K')
+    const readLine = badge.element.parentElement!
+    expect(readLine.parentElement?.className).toContain('flex-col')
+    expect(readLine.parentElement?.className).toContain('items-start')
+    expect(readLine.nextElementSibling?.textContent).toContain('4.1K')
+    await userTable.find('.group.relative').trigger('mouseenter')
+    expect(userTable.get('[data-testid="cache-read-ratio-detail"]').text()).toContain('93.08%')
+    userTable.unmount()
+  })
+
+  it('keeps only the creation line when there are no cache reads', () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 100, cache_creation_1h_tokens: 100 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      slots: { 'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }) },
+    })
+    expect(wrapper.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    const cacheLines = wrapper.get('.flex.flex-col.items-start')
+    expect(cacheLines.element.children).toHaveLength(1)
+    expect(cacheLines.text()).toContain('100')
+    expect(cacheLines.text()).toContain('1h')
+    wrapper.unmount()
+  })
+
+  it('keeps the original read amount but hides the badge when the ratio is unavailable', async () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: null, cache_read_tokens: 500, cache_creation_tokens: 0 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [{ key: 'tokens', label: 'Tokens' }] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      slots: {
+        'cache-read-badge': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow }),
+        'cache-read-tooltip': ({ row: slotRow }: { row: typeof row }) => h(CacheReadRatio, { row: slotRow, variant: 'detail' }),
+      },
+    })
+    expect(wrapper.text()).toContain('500')
+    expect(wrapper.find('[data-testid="cache-read-ratio-badge"]').exists()).toBe(false)
+    await wrapper.find('.group.relative').trigger('mouseenter')
+    expect(wrapper.find('[data-testid="cache-read-ratio-detail"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {

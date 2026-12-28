@@ -32,7 +32,8 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	// This fork publishes the matching release assets under its own repository.
+	githubRepo = "Ciciy-l/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -698,12 +699,18 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	var cached struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}
 	if err := json.Unmarshal([]byte(data), &cached); err != nil {
 		return nil, err
+	}
+	// The Redis cache may be shared with an upstream instance. Never reuse an
+	// update response fetched from another repository (including legacy data).
+	if cached.Repository != githubRepo {
+		return nil, fmt.Errorf("cached update repository mismatch")
 	}
 
 	if time.Now().Unix()-cached.Timestamp > updateCacheTTL {
@@ -722,10 +729,12 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}{
+		Repository:  githubRepo,
 		Latest:      info.LatestVersion,
 		ReleaseInfo: info.ReleaseInfo,
 		Timestamp:   time.Now().Unix(),
@@ -748,7 +757,57 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
+	// The Leyia suffix starts a new naming era after every legacy Ciciy
+	// revision on the same upstream version. Upstream versions still take
+	// precedence, and unrecognised suffixes retain the old upstream behaviour.
+	_, currentEra, currentRevision := forkRevision(current)
+	_, latestEra, latestRevision := forkRevision(latest)
+	if currentEra < latestEra {
+		return -1
+	}
+	if currentEra > latestEra {
+		return 1
+	}
+	if currentRevision < latestRevision {
+		return -1
+	}
+	if currentRevision > latestRevision {
+		return 1
+	}
 	return 0
+}
+
+// forkRevision returns the upstream version and revision for supported fork
+// suffixes. Ciciy remains recognised for installed and rollback releases;
+// Leyia is the successor name. An unknown or malformed suffix returns era 0.
+func forkRevision(version string) (base string, era, revision int) {
+	base, suffix, found := strings.Cut(version, "-")
+	if !found || normalizeSemver(base) == "" {
+		return "", 0, 0
+	}
+	switch {
+	case strings.HasPrefix(suffix, "ciciy."):
+		era = 1
+		suffix = strings.TrimPrefix(suffix, "ciciy.")
+	case strings.HasPrefix(suffix, "leyia."):
+		era = 2
+		suffix = strings.TrimPrefix(suffix, "leyia.")
+	default:
+		return "", 0, 0
+	}
+	if suffix == "" {
+		return "", 0, 0
+	}
+	for _, char := range suffix {
+		if char < '0' || char > '9' {
+			return "", 0, 0
+		}
+	}
+	revision, err := strconv.Atoi(suffix)
+	if err != nil || revision < 1 {
+		return "", 0, 0
+	}
+	return base, era, revision
 }
 
 func parseVersion(v string) [3]int {

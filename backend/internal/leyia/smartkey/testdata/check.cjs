@@ -1,0 +1,41 @@
+const assert=require('node:assert/strict')
+const {password}=require('/fixture.json')
+const url='http://app:8080'
+async function request(path,auth,method='GET',body,status=200){const r=await fetch(url+path,{method,headers:{'content-type':'application/json',...(auth?{authorization:'Bearer '+auth}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});const result=await r.json();if(r.status!==status){console.log(path,r.status,result.message||result.error);throw Error('expected '+status)}return result.data??result}
+async function login(email){return (await request('/api/v1/auth/login','','POST',{email:email+'@example.invalid',password})).access_token}
+const ctrl='/api/v1/admin/settings/leyia/smart-keys',key='/api/v1/keys/1/smart',infer='/v1/chat/completions'
+async function main(){
+ const user=await login('fixture'),admin=await login('full')
+ await request(ctrl,admin,'GET',null,423)
+ await request(key,admin,'GET',null,404)
+ const initial=await request(key,user);let p={...initial.policy,primary:32,groups:[31,32,33,34],enabled:true,allow_higher:true,strategy:'cost',max_rate:1}
+ await request(key,user,'PUT',{policy:{...p,groups:[32,35]}},400)
+ async function save(change){const result=await request(key,user,'PUT',{policy:{...p,...change}});p=result.policy;return p}
+ const create = {name:'Atomic smart',group_id:32,smart_policy:{...p,revision:0,groups:[31,32]}}
+ await request('/api/v1/keys',user,'POST',{...create,smart_policy:{...create.smart_policy,groups:[32,35]}},400)
+ const created=await request('/api/v1/keys',user,'POST',create)
+ const detail=await request('/api/v1/keys/'+created.id+'/smart',user)
+ assert.equal(detail.policy.enabled,true);assert.equal(detail.policy.revision,1)
+ assert.deepEqual(detail.policy.groups,[31,32]);assert.equal(created.group_id,32)
+ await request('/api/v1/keys/'+created.id,user,'PUT',{group_id:31},409)
+ await save({});console.log('atomic creation and group lock OK')
+ await request(key,user,'PUT',{policy:{...p,revision:p.revision-1}},409)
+ const ask=(tag,credential='key-local-smart',status=200)=>request(infer,credential,'POST',{model:'gpt-4o',messages:[{role:'user',content:'MX111x'+tag+'xO'}]},status)
+ const stamp=String(Date.now());await ask(stamp+'1');await ask(stamp+'2','key-local-regular')
+ await save({max_rate:0.1});await ask(stamp+'3','key-local-smart',503)
+ await save({max_rate:1,allow_higher:false});await ask(stamp+'4','key-local-smart',503)
+ await save({groups:[31,32,33],allow_higher:true,strategy:'custom',weights:{cost:100,health:0,speed:0}});await ask(stamp+'5')
+ console.log('smart index',await request('/api/v1/keys/smart?id=1&id=2',user))
+ for(let i=0;i<50;i++) {
+   const {report}=await request(key,user)
+   if(report.recent.length===2){
+     assert.equal(report.recent[0].group,31)
+     assert.equal(report.recent[1].reason,'failover')
+     assert.equal(report.savings,.5)
+     return
+   }
+   await new Promise(resolve=>setTimeout(resolve,50))
+ }
+ throw Error('missing routing decisions')
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1})

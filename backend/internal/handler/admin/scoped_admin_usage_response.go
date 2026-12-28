@@ -2,6 +2,7 @@ package admin
 
 import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/leyia/view"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -93,5 +94,5 @@ func adminUsageLogResponses(c *gin.Context, records []service.UsageLog) any {
 	for i := range records {
 		out = append(out, *dto.UsageLogFromServiceAdmin(&records[i]))
 	}
-	return out
+	return view.AdminPage(c, out)
 }

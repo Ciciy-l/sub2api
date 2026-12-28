@@ -176,8 +176,8 @@ const allColumns = computed<Column[]>(() => [
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('usage.errors.status'), sortable: true },
   { key: 'message', label: t('usage.errors.message') },
-  { key: 'created_at', label: t('usage.errors.time'), sortable: true },
   { key: 'user_agent', label: t('usage.userAgent') },
+  { key: 'created_at', label: t('usage.errors.time'), sortable: true },
 ])
 
 const columns = computed<Column[]>(() =>

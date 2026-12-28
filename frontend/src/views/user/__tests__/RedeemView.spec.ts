@@ -55,6 +55,14 @@ describe('RedeemView refresh after redemption', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the form visible when history is a bare array', async () => {
+    getHistory.mockResolvedValue([])
+    const wrapper = await submitCode()
+    expect(wrapper.find('input#code').exists()).toBe(true)
+    expect(wrapper.text()).toContain('redeem.historyWillAppear')
+    expect(showError).not.toHaveBeenCalled()
+  })
+
   it.each(['balance', 'concurrency', 'subscription'])(
     'keeps a successful %s redemption when profile refresh fails', async (type) => {
       redeem.mockResolvedValue({ type, value: 20, message: 'Code applied' })

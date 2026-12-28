@@ -1,4 +1,5 @@
 <template>
+
   <div :class="flat ? '' : 'card overflow-hidden'">
     <div
       v-if="showIpGeoToolbar"
@@ -159,6 +160,7 @@
         </template>
 
         <template #cell-tokens="{ row }">
+          <div class="flex items-center gap-1.5">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
           <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
             <svg class="h-4 w-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -168,8 +170,7 @@
             <span class="text-gray-400">({{ formatImageBillingSize(row, t) }})</span>
           </div>
           <!-- Token 请求 -->
-          <div v-else class="flex items-center gap-1.5">
-            <div class="space-y-1 text-sm">
+            <div v-else class="space-y-1 text-sm">
               <div class="flex items-center gap-2">
                 <div class="inline-flex items-center gap-1">
                   <Icon name="arrowDown" size="sm" class="h-3.5 w-3.5 text-emerald-500" />
@@ -180,10 +181,11 @@
                   <span class="font-medium text-gray-900 dark:text-white">{{ row.output_tokens?.toLocaleString() || 0 }}</span>
                 </div>
               </div>
-              <div v-if="row.cache_read_tokens > 0 || row.cache_creation_tokens > 0" class="flex items-center gap-2">
+              <div v-if="row.cache_read_tokens > 0 || row.cache_creation_tokens > 0" class="flex flex-col items-start gap-1" data-testid="cache-lines">
                 <div v-if="row.cache_read_tokens > 0" class="inline-flex items-center gap-1">
                   <svg class="h-3.5 w-3.5 text-sky-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" /></svg>
                   <span class="font-medium text-sky-600 dark:text-sky-400">{{ formatCacheTokens(row.cache_read_tokens) }}</span>
+                  <CacheReadRatio :row="row" />
                 </div>
                 <div v-if="row.cache_creation_tokens > 0" class="inline-flex items-center gap-1">
                   <svg class="h-3.5 w-3.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
@@ -207,15 +209,23 @@
               </div>
             </div>
             <!-- Token Detail Tooltip -->
-            <div
-              class="group relative"
+            <button
+              v-if="!isImageUsage(row) || metricsFor(row).length"
+              type="button"
+              class="group relative inline-flex min-h-7 min-w-7 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-primary-500"
+              :aria-label="t('usage.tokenDetails')"
+              :aria-describedby="tokenTooltipData?.id === row.id ? tooltipId : undefined"
               @mouseenter="showTokenTooltip($event, row)"
               @mouseleave="hideTokenTooltip"
+              @focus="showTokenTooltip($event, row)"
+              @click.stop="showTokenTooltip($event, row)"
+              @blur="hideTokenTooltip"
+              @keydown.esc.stop="hideTokenTooltip"
             >
-              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
-                <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
-              </div>
-            </div>
+              <span class="flex h-4 w-4 items-center justify-center rounded-full bg-primary-50 text-primary-600 dark:bg-primary-900 dark:text-primary-200">
+                <Icon name="infoCircle" size="xs" />
+              </span>
+            </button>
           </div>
         </template>
 
@@ -268,8 +278,18 @@
           </div>
         </template>
 
-        <template #cell-created_at="{ value }">
-          <span class="text-sm text-gray-600 dark:text-gray-400">{{ formatDateTime(value) }}</span>
+        <template #cell-created_at="{ value, row }">
+          <div class="flex flex-col items-start gap-1">
+            <button
+              type="button"
+              class="text-xs font-semibold text-primary-600 hover:underline focus-visible:underline dark:text-primary-300"
+              :aria-label="t('nav.usageDetail') + ' ' + formatDateTime(value)"
+              @click.stop="requestPanel?.open(row)"
+            >
+              {{ t('nav.usageDetail') }} <span aria-hidden="true">↗</span>
+            </button>
+            <span class="text-sm text-gray-600 dark:text-gray-400">{{ formatDateTime(value) }}</span>
+          </div>
         </template>
 
         <template #cell-request_id="{ row }">
@@ -331,6 +351,8 @@
     <div
       v-if="tokenTooltipVisible"
       ref="tokenTooltipEl"
+      :id="tooltipId"
+      role="tooltip"
       class="fixed z-[9999] pointer-events-none"
       :style="{
         left: tokenTooltipPosition.x + 'px',
@@ -409,6 +431,13 @@
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
+            <div v-if="metrics.length" class="mt-1.5 border-t border-gray-700 pt-1.5" data-testid="request-metrics">
+              <div v-for="item in metrics" :key="item.label" class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ item.label }}</span>
+                <span class="font-medium text-white">{{ item.value }}</span>
+              </div>
+            </div>
+            <CacheReadRatio v-if="tokenTooltipData" :row="tokenTooltipData" variant="detail" />
           </div>
           <div class="flex items-center justify-between gap-6 border-t border-gray-700 pt-1.5">
             <span class="text-gray-400">{{ t('usage.totalTokens') }}</span>
@@ -557,12 +586,14 @@
       </div>
     </div>
   </Teleport>
+  <RequestPanel ref="requestPanel" :rows="data" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, type Ref } from 'vue'
+import { computed, nextTick, ref, useId, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import CacheReadRatio from '@/components/user/CacheReadRatio.vue'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
@@ -625,6 +656,7 @@ interface Props {
   defaultSortOrder?: 'asc' | 'desc'
   showAccountBilling?: boolean
   showUpstreamEndpoint?: boolean
+  showUpstreamMetrics?: boolean
   /** 嵌入统一卡片内使用：去掉自身卡片外观 */
   flat?: boolean
 }
@@ -636,6 +668,7 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   showAccountBilling: true,
   showUpstreamEndpoint: true,
+  showUpstreamMetrics: false,
   flat: false
 })
 const emit = defineEmits<{
@@ -741,7 +774,34 @@ const tooltipEl = ref<HTMLElement | null>(null)
 const tooltipData = ref<AdminUsageLog | null>(null)
 
 // Tooltip state - token
+import RequestPanel from '@/features/connect/RequestPanel.vue'
+const requestPanel = ref<InstanceType<typeof RequestPanel>>()
+const tooltipId = useId()
+const formatBodyBytes = (bytes?: number | null) => {
+  if (bytes == null || !Number.isSafeInteger(bytes) || bytes < 0) return '—'
+  if (bytes < 1024) return bytes + ' B'
+  const mib = bytes >= 1024 ** 2
+  const size = bytes / (mib ? 1024 ** 2 : 1024)
+  return Number(size.toFixed(2)) + (mib ? ' MiB' : ' KiB')
+}
+
 const tokenTooltipVisible = ref(false)
+function metricsFor(row: AdminUsageLog) {
+  const items: { label: string; value: string }[] = []
+  const addBytes = (label: string, n?: number | null) => {
+    if (n != null && Number.isSafeInteger(n) && n >= 0) items.push({ label: t(label), value: formatBodyBytes(n) })
+  }
+  addBytes('usage.requestBodyBytes', row.request_body_bytes)
+  if (props.showUpstreamMetrics) {
+    const attempts = row.upstream_attempts
+    if (attempts != null && Number.isSafeInteger(attempts) && attempts > 0) {
+      items.push({ label: t('usage.upstreamAttempts'), value: String(attempts) })
+    }
+    addBytes('usage.finalUpstreamBytes', row.upstream_request_body_bytes)
+  }
+  return items
+}
+const metrics = computed(() => tokenTooltipData.value ? metricsFor(tokenTooltipData.value) : [])
 const tokenTooltipPosition = ref({ x: 0, y: 0 })
 const tokenTooltipEl = ref<HTMLElement | null>(null)
 const tokenTooltipData = ref<AdminUsageLog | null>(null)
@@ -818,7 +878,7 @@ const hideTooltip = () => {
 }
 
 // Token tooltip functions
-const showTokenTooltip = (event: MouseEvent, row: AdminUsageLog) => {
+const showTokenTooltip = (event: Event, row: AdminUsageLog) => {
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
   tokenTooltipData.value = row

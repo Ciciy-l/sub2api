@@ -1,7 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards :stats="usageStats" />
+      <UsageStatsCards :stats="usageStats" :show-account-cost="true" />
       <!-- Charts Section -->
       <div class="space-y-4">
         <div class="card p-4">
@@ -124,6 +124,7 @@
 
         <div v-show="activeTab === 'usage'" class="overflow-hidden rounded-b-2xl">
           <UsageTable
+            show-upstream-metrics
             flat
             :data="usageLogs"
             :loading="loading"
@@ -413,6 +414,7 @@ const loadLogs = async () => {
 }
 const loadStats = async (force = false) => {
   const seq = ++statsReqSeq
+  usageStats.value = null
   endpointStatsLoading.value = true
   try {
     const requestType = filters.value.request_type

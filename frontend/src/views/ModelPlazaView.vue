@@ -1,20 +1,20 @@
 <template>
   <!-- 后台内嵌形态:?embedded=1 且已登录,套完整后台布局 -->
   <AppLayout v-if="isEmbedded">
-    <ModelPlazaContent :response="data" :loading="loading" :error="loadFailed" embedded />
+    <ModelPlazaContent :response="visible" :loading="loading" :error="loadFailed" embedded />
   </AppLayout>
 
   <!-- 独立形态:自带导航条(logo/站名 + 登录/回后台) -->
   <div v-else class="min-h-screen bg-gray-50 dark:bg-dark-950">
     <PlazaNavBar />
     <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <ModelPlazaContent :response="data" :loading="loading" :error="loadFailed" />
+    <ModelPlazaContent :response="visible" :loading="loading" :error="loadFailed" />
     </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, watch, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import PlazaNavBar from '@/components/modelPlaza/PlazaNavBar.vue'
@@ -31,18 +31,25 @@ const authStore = useAuthStore()
 const isEmbedded = computed(() => route.query.embedded === '1' && authStore.isAuthenticated)
 
 const data = ref<ModelPlazaResponse | null>(null)
+const visible=computed(()=>!data.value||authStore.isAuthenticated?data.value:{...data.value,groups:data.value.groups.filter(g=>!g.is_exclusive).map(g=>({...g,user_rate_multiplier:undefined}))})
 const loading = ref(true)
 const loadFailed = ref(false)
 
-onMounted(async () => {
+watch(()=>authStore.user?.id,async (_,__,onCleanup) => {
+  let stale=false
+  onCleanup(()=>{stale=true})
+  data.value=null
+  loading.value=true
+  loadFailed.value=false
   // 独立形态导航条需要站点名/Logo;有 __APP_CONFIG__ 注入时同步命中缓存。
   void appStore.fetchPublicSettings()
   try {
-    data.value = await getModelPlaza()
+    const response = await getModelPlaza()
+    if(!stale)data.value=response
   } catch {
-    loadFailed.value = true
+    if(!stale)loadFailed.value = true
   } finally {
-    loading.value = false
+    if(!stale)loading.value = false
   }
-})
+},{immediate:true})
 </script>

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Real gateway on a disposable, offline network. No production config or shared DB.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+root=$PWD
+d=$(mktemp -d)
+n="leyia-smart-$$-$(date +%s)"
+cleanup(){
+ docker rm -fv "$n-app" "$n-cache" "$n-mock" "$n-pg" >/dev/null 2>&1 || :
+ docker network rm "$n" >/dev/null 2>&1 || :
+ rm -r "$d"
+}
+trap cleanup EXIT
+CGO_ENABLED=0 GOOS=linux GOARCH=$(docker version --format '{{.Server.Arch}}') go build -o "$d/app" ./cmd/server
+cd "$d"
+docker network create --internal "$n" >/dev/null
+docker run -d --network "$n" --name "$n-pg" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql/data postgres:16-alpine >/dev/null
+docker run -d --network "$n" --name "$n-cache" --network-alias cache redis:7-alpine >/dev/null
+docker run -d --network "$n" --name "$n-mock" --network-alias mock -v "$root/internal/leyia/testdata/upstream.cjs:/up.cjs:ro" node:24-alpine node /up.cjs >/dev/null
+for i in {1..60};do if docker exec "$n-pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null;then break;fi;sleep .5;done
+docker exec "$n-pg" createdb -U postgres lab
+sql(){ docker exec -i "$n-pg" psql -XAtq -v ON_ERROR_STOP=1 -U postgres lab "$@"; }
+launch(){
+ docker run -d --name "$n-app" --network "$n" --network-alias app -v "$d/app:/app/sub2api:ro" -v "$root/resources:/app/resources:ro" -w /app -e AUTO_SETUP=true -e DATABASE_HOST=pg -e DATABASE_USER=postgres -e DATABASE_DBNAME=lab -e REDIS_HOST=cache -e SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP=true -e SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS=true -e SECURITY_URL_ALLOWLIST_ENABLED=false alpine:3.21 ./sub2api >/dev/null
+ for i in {1..45};do if docker exec "$n-app" wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1;then return;fi;sleep 1;done;exit 1
+}
+launch
+docker stop -t 10 "$n-app" >/dev/null
+docker rm "$n-app" >/dev/null
+sql < "$root/internal/leyia/smartkey/testdata/seed.sql"
+python3 -I "$root/internal/leyia/testdata/access.py" init | sql
+docker cp fixture.json "$n-mock:/fixture.json"
+launch
+docker exec -i "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/check.cjs"
+for i in {1..50};do if [[ $(sql -c 'SELECT count(*) FROM usage_logs') == 3 ]];then break;fi;sleep .1;done
+[[ $(sql -c 'SELECT count(*) FROM usage_logs WHERE api_key_id=1 AND group_id=31 AND rate_multiplier=0.3') == 2 ]]
+[[ $(sql -c 'SELECT count(*) FROM usage_logs WHERE api_key_id=2 AND group_id=32 AND rate_multiplier=0.6') == 1 ]]
+[[ $(sql -c 'SELECT group_id FROM api_keys WHERE id=1') == 32 ]]
+[[ $(docker logs "$n-mock" 2>&1 | grep -c 'native_') == 3 ]]
+[[ $(sql -c "SELECT count(*) FROM api_keys WHERE name='Atomic smart' AND deleted_at IS NULL") == 1 ]]
+[[ $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=1') == $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=2') ]]
+echo 'Smart key isolation, billing and pre-send failover passed.'
+
+# Full policy lookup unavailable: membership remains authoritative.
+for fault in join migration; do
+docker stop -t 10 "$n-app" >/dev/null
+docker rm "$n-app" >/dev/null
+if [[ $fault == join ]];then
+ sql -c 'ALTER TABLE leyia.smart_key_groups RENAME TO inaccessible'
+else
+ sql -c 'ALTER TABLE leyia.inaccessible RENAME TO smart_key_groups'
+ sql -c "UPDATE leyia.migrations SET checksum='fault-injection' WHERE version=5"
+fi
+launch
+docker exec -i "$n-mock" node - <<'JS'
+const assert = require('node:assert/strict')
+async function probe(name, status) {
+  const r = await fetch('http://app:8080/v1/chat/completions', {
+    method: 'POST', headers: {authorization: 'Bearer key-local-' + name, 'content-type':'application/json'},
+    body: JSON.stringify({model:'gpt-4o',messages:[{role:'user',content:'MX111x'+Date.now()+'xO'}]})
+  })
+  assert.equal(r.status, status)
+  await r.text()
+}
+probe('smart',503).then(()=>probe('regular',200)).catch(err=>{console.error(err.message);process.exitCode=1})
+JS
+echo "Broken $fault: smart blocked, ordinary available."
+done
+[[ $(docker logs "$n-mock" 2>&1 | grep -c 'native_') == 5 ]]
+[[ $(sql -c 'SELECT count(*) FROM leyia.routing_logs WHERE key_id=2') == 0 ]]

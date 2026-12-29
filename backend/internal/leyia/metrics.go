@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,7 +16,9 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/leyia/hooks"
 	"github.com/Wei-Shaw/sub2api/internal/leyia/officialstatus"
 	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/lib/pq"
+	"go.uber.org/zap"
 )
 
 //go:embed 001.sql
@@ -85,9 +86,12 @@ const (
 )
 
 type store struct {
-	managed bool
-	policy  atomic.Pointer[Settings]
-	changed chan struct{}
+	// Serializes periodic and shutdown reports only. Producers never take this lock.
+	reportMu   sync.Mutex
+	lastAlerts map[string]uint64
+	managed    bool
+	policy     atomic.Pointer[Settings]
+	changed    chan struct{}
 	counters
 	wake                            chan struct{}
 	admission                       sync.RWMutex // A writer only takes this lock when stopping.
@@ -310,14 +314,42 @@ func (s *store) run(stop <-chan struct{}, interval time.Duration) {
 }
 
 func (s *store) report() {
-	log.Printf("leyia metrics queue=%d accepted=%d refused=%d dropped=%d queue_full=%d shutdown_drop=%d "+
-		"written=%d conflict=%d write_unconfirmed=%d reads=%d read_errors=%d io_timeouts=%d "+
-		"expired=%d orphans=%d passes=%d cleanup_errors=%d cleanup_timeouts=%d cleanup_busy=%d "+
-		"last_cleanup_unix=%d expiry_lag_s=%d primary_unknown=%d incomplete=%d",
-		len(s.queue), s.accepted.Load(), s.refused.Load(), s.dropped.Load(), s.full.Load(), s.shutdownDrop.Load(),
-		s.written.Load(), s.duplicates.Load(), s.writeErrors.Load(), s.reads.Load(), s.readErrors.Load(), s.timeouts.Load(),
-		s.expired.Load(), s.orphans.Load(), s.passes.Load(), s.cleanupErrors.Load(), s.cleanupTimeouts.Load(), s.contended.Load(),
-		s.lastClean.Load(), s.lag.Load(), hooks.UnknownCount(), hooks.IncompleteCount())
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+
+	// Keep cumulative measurements intact. An incomplete observation or unknown
+	// primary receipt alone does not establish a lost sample or a billing failure.
+	fields := []zap.Field{
+		zap.Int("queue", len(s.queue)), zap.Uint64("accepted", s.accepted.Load()),
+		zap.Uint64("written", s.written.Load()), zap.Uint64("conflict", s.duplicates.Load()),
+		zap.Uint64("reads", s.reads.Load()), zap.Uint64("expired", s.expired.Load()),
+		zap.Uint64("orphans", s.orphans.Load()), zap.Uint64("passes", s.passes.Load()),
+		zap.Uint64("cleanup_busy", s.contended.Load()), zap.Int64("last_cleanup_unix", s.lastClean.Load()),
+		zap.Int64("expiry_lag_s", s.lag.Load()), zap.Uint64("primary_unknown", hooks.UnknownCount()),
+		zap.Uint64("incomplete", hooks.IncompleteCount()),
+	}
+	if s.lastAlerts == nil {
+		s.lastAlerts = make(map[string]uint64)
+	}
+	level := logger.LevelInfo
+	for _, counter := range []struct {
+		name  string
+		total uint64
+	}{
+		{"refused", s.refused.Load()}, {"dropped", s.dropped.Load()},
+		{"queue_full", s.full.Load()}, {"shutdown_drop", s.shutdownDrop.Load()},
+		{"write_unconfirmed", s.writeErrors.Load()}, {"read_errors", s.readErrors.Load()},
+		{"io_timeouts", s.timeouts.Load()}, {"cleanup_errors", s.cleanupErrors.Load()},
+		{"cleanup_timeouts", s.cleanupTimeouts.Load()},
+	} {
+		fields = append(fields, zap.Uint64(counter.name, counter.total))
+		if prev := s.lastAlerts[counter.name]; counter.total > prev {
+			level = logger.LevelWarn
+			fields = append(fields, zap.Uint64(counter.name+"_delta", counter.total-prev))
+		}
+		s.lastAlerts[counter.name] = counter.total
+	}
+	logger.L().Named("leyia.metrics").Log(level, "leyia metrics", fields...)
 }
 
 // Lookup accepts only IDs already authorized by the caller. Match the owner again.

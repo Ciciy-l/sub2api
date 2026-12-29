@@ -38,7 +38,7 @@ LEYIA_METRICS_DAYS 限 1 至 3650，默认 30，非法值禁用扩展。扩展�
 
 读写池最多 2 连接。读 100ms，写 250ms，队列 4096，满 256 条主动唤醒，零散样本每 25ms 刷新。关停先注销，当前批返回后共用 1 秒排空。清理独用 1 连接，事务级尝试锁，每步限 500ms，最多删除 2000 条过期行、核查 2000 条孤儿候选。固定 ID 上界，提交成功才推进，扫完从低 ID 回绕。游标只在内存，重启从头扫。每次最多 32 步或约 2 秒，积压时隔 1 秒继续，空闲、争锁或失败隔 30 秒。取消后最多等清理 1 秒。仍有共享数据库 IO 竞争，不能保证任意写入速率下均能追平。
 
-日志 leyia metrics 只含汇总数字，随进程重置。
+日志 leyia metrics 只含汇总数字，随进程重置。常规汇总为 INFO。拒绝、丢弃、读写异常或清理失败及超时的累计计数增加时，本轮为 WARN，并用对应的 _delta 字段记录新增量。累计值未变时不重复告警。单独的 incomplete、primary_unknown 或清理争锁仍按观测计数记录。
 
 - queue 为队列长度，accepted 为入队数，refused 为无效入参，dropped 含 queue_full 与 shutdown_drop，written 和 conflict 为确认写入和冲突。write_unconfirmed 按样本计，含扩展写失败或结果不明。read_errors、io_timeouts 按操作计。
 - primary_unknown 按最佳努力批写回执异常涉及的待确认观测计，可能重复或随后获主写兜底。incomplete 是链路不完整的采集器数。这些计数不能相加推断精确丢样率或缺失主行。

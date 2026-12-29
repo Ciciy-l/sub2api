@@ -641,6 +641,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
+import { checkSiteUpdate } from '@/features/siteUpdate/monitor'
 import { buildGatewayUrl } from '@/api/url'
 import {
   performUpdate,
@@ -901,15 +902,22 @@ async function handleRestart() {
   let nextProbe: ReturnType<typeof setTimeout>
   let probe: AbortController | undefined
 
-  function reload() {
+  function finishProbe(ready: boolean) {
     if (!restarting.value) return
     stopRestartPolling?.()
     restartCountdown.value = 0
-    window.location.reload()
+    if (ready) {
+      closeDropdown()
+      updateSuccess.value = false
+      needRestart.value = false
+      appStore.clearVersionCache()
+      void appStore.fetchVersion(false)
+    }
+    checkSiteUpdate('restart')
   }
 
-  // Preserve the fallback reload even when a reverse proxy stalls a probe.
-  const deadline = setTimeout(reload, initialDelay + (previousBootId ? 30000 : 10000))
+  // A stalled proxy must not leave the restart button busy or force a reload.
+  const deadline = setTimeout(() => finishProbe(false), initialDelay + (previousBootId ? 30000 : 10000))
   stopRestartPolling = () => {
     restarting.value = false
     clearInterval(countdown)
@@ -933,7 +941,7 @@ async function handleRestart() {
         (!previousBootId || bootId !== previousBootId) &&
         (await response.json())?.status === 'ok'
       ) {
-        reload()
+        finishProbe(true)
         return
       }
     } catch {

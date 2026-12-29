@@ -32,10 +32,52 @@ func TestSources(t *testing.T) {
 	require.Equal(t, "unknown", google(catalog{}, list).State)
 	for changes, want := range map[string]string{`[]`: "quiet", `[{}]`: "unknown", `[{"status":"resolved","component_ids":["a"]}]`: "quiet", `[{"status":"identified","component_ids":["web"]}]`: "quiet", `[{"status":"identified","component_ids":["a"]}]`: "issue"} {
 		var f flash
-		require.NoError(t, json.Unmarshal([]byte(`{"data":{"page":{"components":[{"component_id":"a","name":"API Service"},{"component_id":"web","name":"Chat"}]},"active_changes":`+changes+`}}`), &f))
+		require.NoError(t, json.Unmarshal([]byte(`{"data":{"page":{"components":[{"component_id":"a","name":"DeepSeek V4 Pro API Service"},{"component_id":"web","name":"Chat"}]},"active_changes":`+changes+`}}`), &f))
 		require.Equal(t, want, f.parse().State)
 	}
 }
+func TestDeepSeekAffectedComponents(t *testing.T) {
+	const targetA = "target-v4-pro"
+	const targetB = "target-v41-flash"
+	const search = "search-api"
+	const fetch = "fetch-api"
+	page := `{"data":{"page":{"components":[` +
+		`{"component_id":"` + targetA + `","name":"DeepSeek V4 Pro API Service"},` +
+		`{"component_id":"` + targetB + `","name":"DeepSeek V4.1 Flash API Service"},` +
+		`{"component_id":"` + search + `","name":"Search API Service"},` +
+		`{"component_id":"` + fetch + `","name":"Fetch API Service"}]},"active_changes":`
+	cases := []struct {
+		name, changes, state, title string
+	}{
+		{"affected_components", `[{"status":"identified","title":"DeepSeek API degraded","affected_components":[{"component_id":"` + targetA + `"},{"component_id":"` + search + `"}]}]`, "issue", "DeepSeek API degraded"},
+		{"legacy_component_ids", `[{"status":"identified","title":"legacy","component_ids":["` + targetB + `"]}]`, "issue", "legacy"},
+		{"legacy_components", `[{"status":"identified","title":"legacy components","components":[{"component_id":"` + targetA + `"}]}]`, "issue", "legacy components"},
+		{"only_search_and_fetch", `[{"status":"identified","title":"search only","affected_components":[{"component_id":"` + search + `"},{"component_id":"` + fetch + `"}]}]`, "quiet", ""},
+		{"resolved", `[{"status":"resolved","title":"done","affected_components":[{"component_id":"` + targetA + `"}]}]`, "quiet", ""},
+		{"unknown_component", `[{"status":"identified","title":"unknown","affected_components":[{"component_id":"missing"}]}]`, "unknown", ""},
+		{"empty", `[]`, "quiet", ""},
+		{"missing_changes", `null`, "unknown", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var d flash
+			require.NoError(t, json.Unmarshal([]byte(page+tc.changes+`}}`), &d))
+			got := d.parse()
+			require.Equal(t, tc.state, got.State)
+			require.Equal(t, tc.title, got.Title)
+		})
+	}
+}
+
+func TestDeepSeekAffectedComponentsSample(t *testing.T) {
+	const sample = `{"data":{"page":{"components":[{"component_id":"01KY4MVS8BM3F9JSYWACGQVG7A","name":"DeepSeek V4 Pro API服务(API Service)"},{"component_id":"01KY4MVS8BSBSVW6053QJ37RJE","name":"DeepSeek V4.1 Flash API服务(API Service)"},{"component_id":"01M5CB9TP3WGM9TV3DM31CFXAR","name":"搜索API服务(Search API Service)"},{"component_id":"01M5CB9TP3H6168N3WJ5AG5S4F","name":"抓取API服务(Fetch API Service)"}]},"active_changes":[{"title":"DeepSeek 网页/API 性能下降（DeepSeek Web/API Degraded Performance）","status":"identified","affected_components":[{"component_id":"01KY4MVS8BM3F9JSYWACGQVG7A"},{"component_id":"01KY4MVS8BSBSVW6053QJ37RJE"}]}]}}`
+	var d flash
+	require.NoError(t, json.Unmarshal([]byte(sample), &d))
+	got := d.parse()
+	require.Equal(t, "issue", got.State)
+	require.Equal(t, "DeepSeek 网页/API 性能下降（DeepSeek Web/API Degraded Performance）", got.Title)
+}
+
 func TestRefresh(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

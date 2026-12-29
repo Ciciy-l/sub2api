@@ -175,16 +175,25 @@ type flash struct {
 			IDs           []string `json:"component_ids"`
 			Components    []struct {
 				ID string `json:"component_id"`
-			}
+			} `json:"components"`
+			AffectedComponents []struct {
+				ID string `json:"component_id"`
+			} `json:"affected_components"`
 		} `json:"active_changes"`
 	}
+}
+
+func deepSeekTargetAPI(name string) bool {
+	n := strings.ToLower(name)
+	return (strings.Contains(n, "v4 pro") || strings.Contains(n, "v4.1 flash")) &&
+		strings.Contains(n, "api") && !strings.Contains(n, "search") && !strings.Contains(n, "fetch")
 }
 
 func (d flash) parse() Entry {
 	ids := map[string]bool{}
 	for _, c := range d.Data.Page.Components {
 		if c.ID != "" {
-			ids[c.ID] = strings.Contains(c.Name, "API Service")
+			ids[c.ID] = deepSeekTargetAPI(c.Name)
 		}
 	}
 	hasAPI := false
@@ -200,6 +209,9 @@ func (d flash) parse() Entry {
 			continue
 		}
 		for _, c := range x.Components {
+			x.IDs = append(x.IDs, c.ID)
+		}
+		for _, c := range x.AffectedComponents {
 			x.IDs = append(x.IDs, c.ID)
 		}
 		if len(x.IDs) == 0 {

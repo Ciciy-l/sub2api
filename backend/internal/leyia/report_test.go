@@ -27,7 +27,8 @@ func (e *metricEvents) WriteLogEvent(v *logger.LogEvent) {
 // changing process-global logging for other tests in this package.
 func TestMetricReporting(t *testing.T) {
 	if os.Getenv("LEYIA_TEST_REPORT_CHILD") != "yes" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestMetricReporting$")
+		// The executable is this test binary and the argument is a fixed test selector.
+		cmd := exec.Command(os.Args[0], "-test.run=^TestMetricReporting$") //nolint:gosec // safe self-invocation with constant args
 		cmd.Env = append(os.Environ(), "LEYIA_TEST_REPORT_CHILD=yes")
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))

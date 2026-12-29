@@ -160,7 +160,7 @@
                 type="button"
                 :ref="(el) => setGroupButtonRef(row.id, el)"
                 @click="activeSmart[row.id] ? showSmart(row) : openGroupSelector(row)"
-                class="inline-flex min-h-8 min-w-0 max-w-60 items-center gap-1 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-700"
+                class="group/dropdown inline-flex min-h-8 min-w-0 max-w-60 items-center gap-1 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-700"
                 :title="activeSmart[row.id] ? (smartCN ? '管理智能密钥' : 'Manage smart key') : t('keys.clickToChangeGroup')"
               >
                 <GroupBadge

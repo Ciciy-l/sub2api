@@ -234,8 +234,9 @@ const IconStub = {
   template: '<span data-test="icon">{{ name }}</span>',
 }
 
-const mountView = async () => {
+const mountView = async (groupMenuHost?: HTMLElement) => {
   const wrapper = mount(KeysView, {
+    attachTo: groupMenuHost,
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
@@ -251,13 +252,13 @@ const mountView = async () => {
         EmptyState: true,
         Select: SelectStub,
         SearchInput: SearchInputStub,
-        Icon: IconStub,
+        Icon: groupMenuHost ? false : IconStub,
         UseKeyModal: true,
         BulkEditKeysModal: true,
         EndpointPopover: true,
-        GroupBadge: true,
-        GroupOptionItem: true,
-        Teleport: true,
+        GroupBadge: !groupMenuHost,
+        GroupOptionItem: !groupMenuHost,
+        Teleport: !groupMenuHost,
       },
     },
   })
@@ -311,6 +312,54 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([])
     getUserGroupRates.mockResolvedValue({})
     isCurrentStep.mockReturnValue(false)
+  })
+
+  it.each(['badge', 'arrow'])('keeps the ordinary group menu open when the %s click bubbles to document', async (part) => {
+    const groups = ['Personal GPT', 'Other group'].map((name, i) => ({
+      id: 31 + i, name, platform: 'openai', status: 'active', subscription_type: 'standard', rate_multiplier: 0.12,
+    }))
+    const key = { ...createApiKey(), group_id: 31, group: groups[0] }
+    listKeys.mockResolvedValue({ items: [key], total: 1, page: 1, pages: 1 })
+    smartIndex.mockResolvedValue({ contract: 2, available: true, active: {} })
+    getAvailableGroups.mockResolvedValue(groups)
+    getUserGroupRates.mockResolvedValue({ 31: 0 })
+    // Detached mounts miss the document listener that closes the teleported menu.
+    const host = document.body.appendChild(document.createElement('div'))
+    const wrapper = await mountView(host)
+    const bubbled = vi.fn()
+    document.addEventListener('click', bubbled)
+    try {
+      const cell = wrapper.get('[data-testid="key-group-cell"]')
+      const trigger = cell.get('button')
+      expect(trigger.get('.line-through').text()).toBe('0.12x')
+      expect(trigger.get('.font-bold').text()).toBe('0x')
+      const target = part === 'badge'
+        ? trigger.findAll('span').find(el => el.text() === 'Personal GPT')!
+        : trigger.get('button > svg > path')
+      const option = () => Array.from(document.body.querySelectorAll('button')).find(el =>
+        !host.contains(el) && el.textContent?.includes('Other group'))
+      await target.trigger('click')
+      expect(bubbled).toHaveBeenCalledOnce()
+      expect(option()).toBeDefined()
+      document.body.click()
+      await nextTick()
+      expect(option()).toBeUndefined()
+      expect(updateKey).not.toHaveBeenCalled()
+      await target.trigger('click')
+      option()!.click()
+      await flushPromises()
+      expect(updateKey).toHaveBeenCalledTimes(1)
+      expect(updateKey).toHaveBeenCalledWith(key.id, { group_id: 32 })
+      expect(option()).toBeUndefined()
+      await cell.get('[aria-haspopup="dialog"]').trigger('click')
+      expect(wrapper.find('[data-testid="smart-key-dialog"]').exists()).toBe(true)
+      expect(option()).toBeUndefined()
+      expect(updateKey).toHaveBeenCalledTimes(1)
+    } finally {
+      document.removeEventListener('click', bubbled)
+      wrapper.unmount()
+      host.remove()
+    }
   })
 
   it.each([

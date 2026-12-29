@@ -136,6 +136,27 @@ describe('Smart key editor',()=>{
     expect(w.findAll('[data-testid=group-change]')).toHaveLength(0)
     expect(w.get('details').text()).toContain('HTTP 502')
   })
+  it('keeps controls mounted across loading and tab changes without saving from the log',async()=>{
+    smartDetail.mockResolvedValueOnce(result()).mockRejectedValueOnce({status:500})
+    const w=render()
+    const tabs=w.get('.tabs-line').element
+    const save=w.get('.btn-primary').element
+    const close=w.get('.btn-secondary').element
+    await flushPromises()
+    await w.get('[data-testid=sticky-duration]').findAll('button')[0].trigger('click')
+    await w.get('.tabs-line').findAll('button')[1].trigger('click')
+    await w.get('.refresh').trigger('click')
+    await flushPromises()
+    expect(w.get('.smart-scroll [role=alert]').text()).toContain('读取失败')
+    expect(w.get('.btn-primary').element).toBe(save)
+    expect(w.get('.btn-primary').attributes('disabled')).toBeDefined()
+    expect(w.get('.btn-secondary').element).toBe(close)
+    await w.get('.tabs-line').findAll('button')[0].trigger('click')
+    expect(w.get('.tabs-line').element).toBe(tabs)
+    expect(w.get('[data-testid=sticky-duration] [aria-pressed=true]').text()).toBe('5 分钟')
+    expect(w.get('.btn-primary').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
   it('keeps drafts across report refreshes and asks before discarding',async()=>{
     smartDetail.mockResolvedValue(result())
     const w=render();await flushPromises()

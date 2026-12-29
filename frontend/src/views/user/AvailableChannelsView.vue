@@ -9,13 +9,16 @@
       </div>
     </template>
     <div class="space-y-4">
-      <nav v-if="platforms.length" class="vendor-filters" :aria-label="locale==='zh'?'平台':'Platform'">
-        <button v-for="item in ['', ...platforms]" :key="item" type="button" :aria-pressed="platform===item" @click="platform=item">
-          {{ item ? platformLabel(item) : locale==='zh'?'全部':'All' }}
-        </button>
-      </nav>
-      <p v-if="loading">{{t('common.loading')}}</p>
-      <p v-else-if="!visible.length">{{t('availableChannels.empty')}}</p>
+      <div v-if="platforms.length" class="catalog-toolbar">
+        <nav class="vendor-filters" :aria-label="locale==='zh'?'平台':'Platform'">
+          <button v-for="item in ['', ...platforms]" :key="item" type="button" :aria-pressed="platform===item" @click="platform=item">
+            {{ item ? platformLabel(item) : locale==='zh'?'全部':'All' }}
+          </button>
+        </nav>
+        <CatalogViewSwitch v-model="view" />
+      </div>
+      <p v-if="loading && !channels.length">{{t('common.loading')}}</p>
+      <p v-else-if="!visible.length && !loading">{{t('availableChannels.empty')}}</p>
       <article v-for="(channel,i) in visible" :key="channel.name+i" class="channel-section">
         <h2 class="text-lg font-semibold tracking-tight">{{channel.name}}</h2><p v-if="channel.description" class="mb-4 text-sm text-gray-500 dark:text-dark-300">{{channel.description}}</p>
         <section v-for="section in channel.platforms" :key="section.platform" class="mt-2">
@@ -28,9 +31,9 @@
             </span>
           </div>
           <p v-if="!section.supported_models.length" class="mt-4">{{t('availableChannels.noModels')}}</p>
-          <div class="tile-grid mt-4" v-else>
+          <div v-else class="mt-4" :class="view === 'cards' ? 'tile-grid' : 'model-list'">
             <template v-for="m in section.supported_models" :key="m.name">
-              <ModelTile channel-only v-if="section.groups.length" :offers="asOffers(section,m)" />
+              <ModelTile :view="view" channel-only v-if="section.groups.length" :offers="asOffers(section,m)" />
               <span v-else>{{m.name}}</span>
             </template>
           </div>
@@ -47,6 +50,8 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 
 import Icon from '@/components/icons/Icon.vue'
 import ModelTile from '@/components/modelPlaza/ModelTile.vue'
+import CatalogViewSwitch from '@/components/modelPlaza/CatalogViewSwitch.vue'
+import { useCatalogView } from '@/components/modelPlaza/catalogView'
 import type {UserChannelPlatformSection,UserSupportedModel} from '@/api/channels'
 import {platformLabel} from '@/utils/platformColors'
 import {getModelPlaza,type PlazaOfficialPricing,type ModelPlazaGroup} from '@/api/modelPlaza'
@@ -64,6 +69,7 @@ const appStore = useAppStore()
 
 const channels = ref<UserAvailableChannel[]>([])
 const userGroupRates = ref<Record<number, number>>({})
+const view = useCatalogView('channels')
 const platform = ref('')
 const platforms = computed(()=>[...new Set(channels.value.flatMap(c=>c.platforms.map(s=>s.platform)))].sort())
 const visible = computed(()=>channels.value.map(c=>({...c, platforms:c.platforms.filter(s=>!platform.value||platform.value===s.platform)})).filter(c=>c.platforms.length))
@@ -82,14 +88,16 @@ async function loadReferences(id:number) {
       else index.set(key,m.official_pricing)
     }
     if(id===generation && appStore.cachedPublicSettings?.model_plaza_enabled)refs.value=index
-  } catch { /* Optional reference prices must not block authorized channels. */ }
+  } catch {
+    if (id === generation) refs.value.clear()
+  }
 }
 const loading = ref(false)
 const monitorEnabled = computed(() => appStore.cachedPublicSettings?.channel_monitor_enabled === true)
 
 async function loadChannels() {
   loading.value = true
-  refs.value.clear()
+  if (!appStore.cachedPublicSettings?.model_plaza_enabled) refs.value.clear()
   const id = ++generation
   try {
     // 渠道列表和用户专属倍率并发拉取。专属倍率失败不阻塞渠道展示——

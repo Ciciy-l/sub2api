@@ -1,17 +1,26 @@
 <template>
-  <article class="model-tile card">
-    <div class="tile-heading"><PlatformIcon :platform="model.platform as GroupPlatform" size="sm" />
-      <button :title="model.name" @click="copyToClipboard(model.name)">{{ model.name }}</button>
-      <small>{{ label(mode) }}</small>
+  <article :class="list ? 'model-row' : 'model-tile card'">
+    <div v-if="list" class="row-name">
+      <PlatformIcon :platform="brand as GroupPlatform" size="md" />
+      <div class="min-w-0">
+        <button type="button" class="copy-model" :title="model.name" @click="copyToClipboard(model.name)">
+          <span>{{ model.name }}</span><Icon name="copy" size="xs" aria-hidden="true" />
+        </button>
+        <div class="row-meta">{{ platformLabel(brand) }} · {{ label(mode) }} · {{ unit }}</div>
+      </div>
     </div>
-    <div class="tile-choices">
+    <div v-else class="tile-heading"><PlatformIcon :platform="brand as GroupPlatform" size="sm" />
+      <button type="button" :title="model.name" @click="copyToClipboard(model.name)">{{ model.name }}</button>
+      <small class="shrink-0">{{ label(mode) }}</small>
+    </div>
+    <div class="tile-choices" :class="{ tiered: tiers.length }">
       <RatePicker :items="choices" :value="offer.group.id" @choose="chosen=$event;tier=0;period=-1;write='cache_write_price'" />
       <select v-if="tiers.length" v-model="tier" aria-label="Price tier">
         <option v-for="(iv,i) in tiers" :key="i" :value="i">{{ iv.tier_label || (iv.max_tokens == null ? '>'+iv.min_tokens.toLocaleString() : '≤'+iv.max_tokens.toLocaleString()) }}</option>
       </select>
     </div>
-    <small v-if="baseOnly">{{zh?'渠道基础单价，未提供媒体独立倍率':'Base price only · media multiplier unavailable'}}</small>
-    <div class="price-grid" aria-live="polite">
+    <small class="base-only" v-if="baseOnly">{{zh?'渠道基础单价，未提供媒体独立倍率':'Base price only · media multiplier unavailable'}}</small>
+    <div class="price-grid" aria-live="polite" :aria-label="zh ? '站内价格与官方参考价' : 'Site and official prices'">
       <template v-if="mode==='token'">
         <div v-for="cell in prices" :key="cell.key===write ? 'write' : cell.key">
           <span v-if="cell.key===write" class="write-label">{{ zh?'缓存写':'Write' }}
@@ -22,12 +31,12 @@
           </span>
           <span v-else>{{ labels[cell.key as keyof typeof labels] }}</span><b>{{ cell.paid }}</b>
           <small v-if="cell.reference" class="reference-price">
-            <template v-if="cell.lower">{{ zh ? '原价' : 'List' }} <s>{{ cell.reference }}</s></template>
+            <template v-if="cell.lower">{{ zh ? '官方' : 'Official' }} <s>{{ cell.reference }}</s></template>
             <template v-else>{{ zh ? '官方' : 'Official' }} {{ cell.reference }}</template>
           </small>
         </div>
       </template>
-      <div v-else class="col-span-4"><span>{{ label(mode) }}</span><b>{{ price(pricing?.per_request_price) }}</b></div>
+      <div v-else class="col-span-4"><span>{{ mode === 'unknown' ? (zh ? '暂未定价' : 'Not priced') : label(mode) }}</span><b>{{ price(pricing?.per_request_price) }}</b></div>
     </div>
     <div v-if="periods.length" class="price-extra">
       <select v-if="periods.length" v-model="period" aria-label="Pricing period">
@@ -36,8 +45,8 @@
       </select>
       <small v-if="period>=0">{{ model.time_pricing?.timezone }} {{ model.time_pricing?.weekdays_only ? (zh?'工作日':'Weekdays'):'' }}</small>
     </div>
-    <footer><span>USD / {{ mode==='token' ? (zh?'百万 Tokens':'1M tokens') : mode==='image' ? (zh?'张':'image') : (zh?'次':'request') }}</span>
-      <router-link to="/connect" class="text-primary-600 dark:text-primary-300" @click="choose">{{ zh?'使用此模型':'Use model' }} →</router-link>
+    <footer><span v-if="!list">{{ unit }}</span>
+      <router-link to="/connect" class="use-model" @click="choose">{{ zh ? '使用此模型' : 'Use model' }} <Icon name="arrowRight" size="xs" aria-hidden="true" /></router-link>
     </footer>
   </article>
 </template>
@@ -53,13 +62,24 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import {useClipboard} from '@/composables/useClipboard'
 import {formatScaled,resolveIntervalPrices} from '@/utils/pricing'
 import RatePicker from './RatePicker.vue'
+import Icon from '@/components/icons/Icon.vue'
+import { platformLabel } from '@/utils/platformColors'
+import type { CatalogView } from './catalogView'
 type Offer = {group: ModelPlazaGroup; model: PlazaModel}
-const props=defineProps<{offers: Offer[]; channelOnly?:boolean}>()
+const props=defineProps<{offers: Offer[]; channelOnly?:boolean; view?: CatalogView}>()
 const {locale}=useI18n(), zh=computed(()=>locale.value==='zh')
 const {copyToClipboard}=useClipboard()
 const chosen=ref(props.offers[0].group.id), tier=ref(0), period=ref(-1)
 const offer=computed(()=>props.offers.find(o=>o.group.id===chosen.value)??props.offers[0])
+const list = computed(() => props.view === 'list')
 const model=computed(()=>offer.value.model)
+const brand = computed(() => model.value.platform || offer.value.group.platform)
+const unit = computed(() => {
+  if (!model.value.pricing) return zh.value ? '暂未定价' : 'Not priced'
+  if (mode.value === 'token') return zh.value ? 'USD / 百万 Tokens' : 'USD / 1M tokens'
+  if (mode.value === 'image') return zh.value ? 'USD / 张' : 'USD / image'
+  return zh.value ? 'USD / 次' : 'USD / request'
+})
 const mode=computed(()=>model.value.pricing?.billing_mode??'unknown')
 function label(key:string){return ({token:'Token',image:zh.value?'图片':'Image',video:zh.value?'视频':'Video',per_request:zh.value?'按次':'Request'} as Record<string,string>)[key]??'—'}
 function rateFor({group:g,model:m}:Offer){
@@ -127,6 +147,57 @@ const prices = computed(() => fields.value.map(key => {
 .write-label select { font:inherit; color:inherit; background:transparent; border:0; padding:0; cursor:pointer; border-radius:3px }
 .write-label select:focus-visible { outline:2px solid var(--leyia-accent) }
 @container (max-width:410px) {
-  .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .model-tile .price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+.use-model { display:inline-flex; align-items:center; gap:5px; font-size:13px; font-weight:550; color:var(--leyia-accent); min-height:32px }
+.use-model:hover { text-decoration:underline; text-underline-offset:3px }
+.model-tile .tile-choices.tiered { flex-wrap:wrap }
+.tiered :deep(.rates) { flex:1 1 152px }
+.tile-choices select, .price-extra select { max-width:100%; min-width:0 }
+.model-tile:focus-within, .model-row:focus-within { position:relative; z-index:5 }
+.model-row {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) minmax(190px, .87fr) minmax(410px, 1.8fr) 100px;
+  grid-template-areas:'name rates prices action' 'options rates prices action' 'note note note note';
+  align-items:center; column-gap:20px; padding:13px 18px;
+  color:var(--leyia-ink); font-size:13px; font-variant-numeric:tabular-nums;
+}
+.model-row + .model-row { border-top:1px solid var(--leyia-rule) }
+.model-row:first-child { border-radius:12px 12px 0 0 }
+.model-row:last-child { border-radius:0 0 12px 12px }
+.model-row:only-child { border-radius:12px }
+.model-row:focus-within { background:var(--leyia-wash) }
+@media (hover:hover) { .model-row:hover { background:color-mix(in srgb,var(--leyia-wash) 65%,var(--leyia-surface)) } }
+@media (prefers-reduced-motion:no-preference) { .model-row { transition:background-color .13s ease } }
+.row-name { display:flex; gap:10px; align-items:center; grid-area:name; min-width:0 }
+.row-name > :first-child { flex:none }
+.copy-model { display:flex; align-items:center; gap:6px; min-height:25px; max-width:100%; text-align:start; font-weight:600; font-size:14px; line-height:1.35 }
+.copy-model span { overflow-wrap:anywhere }
+.copy-model svg { flex:none; color:var(--leyia-quiet) }
+.copy-model:hover, .copy-model:focus-visible { color:var(--leyia-accent) }
+.row-meta,.model-row .base-only { color:var(--leyia-quiet); font-size:12px; line-height:1.5 }
+.model-row .tile-choices { grid-area:rates; display:grid; grid-template-columns:minmax(0,1fr); margin:0; gap:5px }
+.model-row .price-grid { grid-area:prices; border:0; padding:0; gap:10px }
+.model-row .price-grid > div { min-width:0; overflow-wrap:anywhere }
+.model-row .price-grid b { font-size:14px; font-weight:600; line-height:1.4; margin-top:2px }
+.model-row .reference-price { margin-top:1px; font-size:11px }
+.model-row .price-extra { grid-area:options; margin:4px 0 0 30px; gap:4px }
+.model-row .base-only { grid-area:note; margin-top:6px }
+.model-row :is(.tile-choices, .price-extra) select { background:var(--leyia-paper); border:1px solid var(--leyia-rule); color:var(--leyia-ink); font-size:12px; border-radius:7px; padding:4px 6px }
+.model-row footer { grid-area:action; justify-content:flex-end }
+@container catalog (max-width: 1010px) {
+  .model-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; grid-template-areas:'name rates action' 'options rates action' 'prices prices prices' 'note note note'; column-gap:14px }
+  .model-row .price-grid { margin-top:10px }
+}
+@container catalog (max-width: 650px) {
+  .model-row { padding:14px; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'name action' 'options options' 'rates rates' 'prices prices' 'note note'; column-gap:8px }
+  .model-row .tile-choices { margin-top:9px; display:flex; flex-wrap:wrap }
+  .model-row .price-extra { margin-left:0 }
+  .model-row .price-grid { gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .model-row .price-grid .col-span-4 { grid-column:1/-1 }
+  .model-row .reference-price { display:block }
+  .row-name { align-items:flex-start; gap:6px }
+  .row-name > :first-child { margin-top:2px }
+  .model-row .use-model { font-size:12px; min-height:38px }
 }
 </style>

@@ -1,49 +1,57 @@
 <template>
   <BaseDialog :show="true" :title="label('智能密钥', 'Smart key') + ' · ' + apiKey.name" width="wide" @close="close">
-    <div ref="panel" class="panel space-y-4" data-testid="smart-key-dialog" :aria-busy="busy">
-      <div class="flex items-center justify-between gap-2">
+    <div ref="panel" class="panel smart-panel" data-testid="smart-key-dialog" :aria-busy="busy">
+      <div class="tabs-line flex items-center justify-between gap-2">
         <SmartSegments v-model="tab" :label="label('智能密钥','Smart key')" :items="[label('调度设置','Routing'), label('切换记录','Changes')]" class="min-w-0 w-52 max-w-full" />
         <button type="button" class="refresh" :disabled="busy || !!confirm" @click="refresh">
           <Icon name="refresh" size="sm" />{{ label('刷新','Refresh') }}
         </button>
       </div>
-      <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-      <p v-if="!policy && busy" role="status" class="hint py-10 text-center">{{ label('正在读取策略…','Loading policy…') }}</p>
-      <fieldset v-if="policy && tab===0" :disabled="busy || !!confirm || !!uncertain" class="min-w-0 space-y-4">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <h4 class="font-semibold">{{ label('启用智能密钥','Enable smart key') }}</h4>
-            <p class="hint mt-1">{{ policy.enabled ? label('支持 HTTP 文本和流式对话。图片、语音和 WebSocket 请使用普通密钥。','For HTTP text chats and streams. Use a regular key for images, audio and WebSockets.') : label('普通密钥只使用已绑定的分组。','A regular key uses its assigned group only.') }}</p>
+      <div class="smart-scroll space-y-4" :key="tab">
+        <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p v-if="!policy && busy" role="status" class="hint py-10 text-center">{{ label('正在读取策略…','Loading policy…') }}</p>
+        <fieldset v-if="policy && tab===0" :disabled="busy || !!confirm || !!uncertain" class="min-w-0 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h4 class="font-semibold">{{ label('启用智能密钥','Enable smart key') }}</h4>
+              <p class="hint mt-1">{{ policy.enabled ? label('支持 HTTP 文本和流式对话。图片、语音和 WebSocket 请使用普通密钥。','For HTTP text chats and streams. Use a regular key for images, audio and WebSockets.') : label('普通密钥只使用已绑定的分组。','A regular key uses its assigned group only.') }}</p>
+            </div>
+            <SmartSwitch v-model="policy.enabled" :label="label('启用智能密钥','Enable smart key')" :disabled="(!available && !original) || !!inactiveBase" data-testid="smart-enable" />
           </div>
-          <SmartSwitch v-model="policy.enabled" :label="label('启用智能密钥','Enable smart key')" :disabled="(!available && !original) || !!inactiveBase" data-testid="smart-enable" />
-        </div>
-        <p v-if="inactiveBase && !original" class="warning">{{ label('绑定组已停用。请先编辑密钥分组，再开启智能密钥。','The assigned group is inactive. Change the group before enabling smart routing.') }}</p>
-        <p v-else-if="!available && !inactiveBase" class="warning">{{ label('管理员已暂停智能密钥。关闭此开关并保存可恢复普通调用。','Smart keys are paused. Switch off and save to resume regular requests.') }}</p>
-        <p v-if="needsReplacement && !available" class="warning" role="alert">{{ label('基础组已停用，智能密钥也已暂停。请联系管理员恢复可用分组或允许改绑。','The base is inactive and smart keys are paused. Contact an administrator to restore access.') }}</p>
-        <div v-else-if="needsReplacement" class="warning" role="alert">
-          {{ label('基础组已停用，不能直接恢复普通调用。请选择兼容的基础组，保存时将移除停用组并保留其余策略。','The base is inactive. Choose a compatible replacement before disabling. Saving removes the retired group and keeps the remaining settings.') }}
-          <div class="flex flex-wrap gap-3">
-            <button type="button" class="link min-h-9" v-for="g in replacements" :key="g.id" @click="replaceInactive(g.id)">{{ label('改绑到','Rebind to') }} {{ g.name }}<span v-if="ratesReady && (rates[g.id] ?? g.rate_multiplier) != null"> · {{ rates[g.id] ?? g.rate_multiplier }}×</span></button>
-            <button v-if="!replacements.length" type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
+          <p v-if="inactiveBase && !original" class="warning">{{ label('绑定组已停用。请先编辑密钥分组，再开启智能密钥。','The assigned group is inactive. Change the group before enabling smart routing.') }}</p>
+          <p v-else-if="!available && !inactiveBase" class="warning">{{ label('管理员已暂停智能密钥。关闭此开关并保存可恢复普通调用。','Smart keys are paused. Switch off and save to resume regular requests.') }}</p>
+          <p v-if="needsReplacement && !available" class="warning" role="alert">{{ label('基础组已停用，智能密钥也已暂停。请联系管理员恢复可用分组或允许改绑。','The base is inactive and smart keys are paused. Contact an administrator to restore access.') }}</p>
+          <div v-else-if="needsReplacement" class="warning" role="alert">
+            {{ label('基础组已停用，不能直接恢复普通调用。请选择兼容的基础组，保存时将移除停用组并保留其余策略。','The base is inactive. Choose a compatible replacement before disabling. Saving removes the retired group and keeps the remaining settings.') }}
+            <div class="flex flex-wrap gap-3">
+              <button type="button" class="link min-h-9" v-for="g in replacements" :key="g.id" @click="replaceInactive(g.id)">{{ label('改绑到','Rebind to') }} {{ g.name }}<span v-if="ratesReady && (rates[g.id] ?? g.rate_multiplier) != null"> · {{ rates[g.id] ?? g.rate_multiplier }}×</span></button>
+              <button v-if="!replacements.length" type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
+            </div>
           </div>
-        </div>
-        <div v-else-if="policy.enabled && moved" class="warning" role="alert">
-          {{ base ? label('密钥已迁至其他组。原策略已暂停，不会自动改用普通计费。','The binding changed. This policy is paused.') : label('密钥已解绑。可以关闭策略后重新绑定，或选择可用基础组修复。','This key is unbound. Turn off routing to rebind, or select a base to repair.') }}
-          <button v-if="base && groups.some(g=>g.id===base)" type="button" class="link" @click="adoptBase">{{ label('采用当前绑定组','Use current group') }} · {{ name(base) }}</button>
-          <button v-else-if="!base && groups.some(g=>g.id===policy?.primary)" type="button" class="link" @click="repaired=true">{{ label('重新绑定原基础组','Rebind previous base') }} · {{ name(policy.primary) }}</button>
-        </div>
-        <p v-if="policy.enabled && !moved && policy.primary!==base" class="warning">{{ label('保存后将同时更新基础组和策略','Save to change both base and policy') }} · {{ name(base) }} → {{ name(policy.primary) }}</p>
-        <template v-if="policy.enabled && !needsReplacement">
-          <SmartPolicyFields v-model="policy" :groups="groups" :rates="rates" :missing="!!missing.length" :existing="original" :utc-offset="utcOffset" :rates-ready="ratesReady" />
-          <div v-if="missing.length" class="flex flex-wrap gap-3">
-            <button type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
-            <button v-for="id in missing.filter(id=>id!==policy?.primary)" :key="id" type="button" class="link" @click="policy.groups=policy.groups.filter(g=>g!==id)">{{ label('移除','Remove') }} {{ name(id) }}</button>
+          <div v-else-if="policy.enabled && moved" class="warning" role="alert">
+            {{ base ? label('密钥已迁至其他组。原策略已暂停，不会自动改用普通计费。','The binding changed. This policy is paused.') : label('密钥已解绑。可以关闭策略后重新绑定，或选择可用基础组修复。','This key is unbound. Turn off routing to rebind, or select a base to repair.') }}
+            <button v-if="base && groups.some(g=>g.id===base)" type="button" class="link" @click="adoptBase">{{ label('采用当前绑定组','Use current group') }} · {{ name(base) }}</button>
+            <button v-else-if="!base && groups.some(g=>g.id===policy?.primary)" type="button" class="link" @click="repaired=true">{{ label('重新绑定原基础组','Rebind previous base') }} · {{ name(policy.primary) }}</button>
           </div>
-        </template>
-        <p v-else-if="original && !inactiveBase" class="warning">{{ base ? label('保存后将清除当前策略，普通请求使用当前绑定组','Saving clears the policy and uses the bound group') + ' · ' + name(base) : label('保存后将清除当前策略。密钥尚未绑定分组，请在编辑页重新绑定。','Saving clears the policy. Assign a group before using this key.') }}</p>
-        <button v-if="!policy.enabled && !original" type="button" class="link" @click="emit('editGroup')">{{ label('编辑密钥分组','Edit key group') }}</button>
-      </fieldset>
-      <SmartActivity v-if="report && tab===1" :report="report" :groups="groups" />
+          <p v-if="policy.enabled && !moved && policy.primary!==base" class="warning">{{ label('保存后将同时更新基础组和策略','Save to change both base and policy') }} · {{ name(base) }} → {{ name(policy.primary) }}</p>
+          <template v-if="policy.enabled && !needsReplacement">
+            <SmartPolicyFields v-model="policy" :groups="groups" :rates="rates" :missing="!!missing.length" :existing="original" :utc-offset="utcOffset" :rates-ready="ratesReady" />
+            <div v-if="missing.length" class="flex flex-wrap gap-3">
+              <button type="button" class="link" @click="emit('reloadGroups')">{{ label('刷新分组','Reload groups') }}</button>
+              <button v-for="id in missing.filter(id=>id!==policy?.primary)" :key="id" type="button" class="link" @click="policy.groups=policy.groups.filter(g=>g!==id)">{{ label('移除','Remove') }} {{ name(id) }}</button>
+            </div>
+          </template>
+          <p v-else-if="original && !inactiveBase" class="warning">{{ base ? label('保存后将清除当前策略，普通请求使用当前绑定组','Saving clears the policy and uses the bound group') + ' · ' + name(base) : label('保存后将清除当前策略。密钥尚未绑定分组，请在编辑页重新绑定。','Saving clears the policy. Assign a group before using this key.') }}</p>
+          <div v-if="!policy.enabled && !original" class="bound-group">
+            <div class="flex items-center justify-between gap-2">
+              <span class="hint">{{ label('当前分组','Current group') }}</span>
+              <button type="button" class="link min-h-9" @click="emit('editGroup')">{{ label('编辑密钥分组','Edit key group') }}</button>
+            </div>
+            <p class="break-all font-medium">{{ base ? name(base) : label('尚未绑定','Unassigned') }}</p>
+          </div>
+        </fieldset>
+        <SmartActivity v-if="report && tab===1" :report="report" :groups="groups" />
+      </div>
     </div>
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-end gap-2">
@@ -55,7 +63,7 @@
         <template v-else>
           <span class="hint mr-auto" role="status">{{ busy ? label('处理中…','Working…') : dirty ? label('尚未保存','Unsaved') : message }}</span>
           <button ref="closeButton" type="button" class="btn btn-secondary" :disabled="busy" @click="close">{{ label('关闭','Close') }}</button>
-          <button v-if="tab===0" type="button" class="btn btn-primary" :disabled="!valid || busy || conflict || !dirty" @click="sync('save')">{{ label('保存策略','Save routing') }}</button>
+          <button type="button" class="btn btn-primary" :disabled="tab!==0 || !valid || busy || conflict || !dirty" @click="sync('save')">{{ label('保存策略','Save routing') }}</button>
         </template>
       </div>
     </template>
@@ -260,8 +268,39 @@ onMounted(() => {
 })
 </script>
 
+<style>
+/* Only this dialog holds its frame while replacing asynchronous tab content. */
+.modal-content:has(.smart-panel) {
+  height: min(31rem, max(27rem, 56dvh), calc(100dvh - 2rem));
+}
+.modal-content:has(.smart-panel) > .modal-body {
+  display: flex;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.modal-content:has(.smart-panel) .modal-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (max-width: 639px) {
+  .modal-content:has(.smart-panel) { height: min(32rem, 80dvh); }
+}
+@media (max-height: 520px) {
+  .modal-content:has(.smart-panel) { height: calc(100dvh - 1rem); max-height: 96dvh; }
+  .modal-content:has(.smart-panel) > :is(.modal-header,.modal-footer) { padding-block: 5px; }
+}
+</style>
+
 <style scoped>
-.panel { color:var(--leyia-ink); font-size:14px }
+.panel { color:var(--leyia-ink); font-size:14px; display:flex; flex-direction:column; width:100%; min-width:0; --inset:24px }
+.tabs-line { flex:none; padding: 14px var(--inset) 0 }
+.smart-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px var(--inset); scrollbar-gutter:stable }
+@media (max-width:639px) { .panel { --inset:16px } }
+@media (max-height:520px) { .tabs-line { padding-top:5px } .smart-scroll { padding-block:10px } }
+.bound-group { background:var(--leyia-paper); padding:8px 14px 14px; border-radius:10px; border:1px solid var(--leyia-rule) }
 .hint, .link { font-size:12px; line-height:1.6; color:var(--leyia-quiet) }
 .link, .refresh { color:var(--leyia-accent); font-weight:500 }
 .refresh { flex:none; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; min-height:36px; font-size:13px; padding:0 6px; border-radius:8px }

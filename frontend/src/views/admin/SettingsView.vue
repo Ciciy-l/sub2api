@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-6xl space-y-6">
+    <div ref="settingsPage" class="settings-page min-w-0 space-y-6" @focusin="revealSettingsInput">
       <!-- Loading State -->
       <div v-if="loading" class="flex items-center justify-center py-12">
         <div
@@ -13,7 +13,9 @@
         <!-- Tab Navigation -->
         <div class="settings-tabs-shell">
           <nav
+            ref="tabTrack"
             class="settings-tabs-scroll"
+            @scroll.passive="updateTabEdges"
             role="tablist"
             :aria-label="t('admin.settings.title')"
           >
@@ -31,6 +33,7 @@
                   activeTab === tab.key && 'settings-tab-active',
                 ]"
                 @click="selectSettingsTab(tab.key)"
+                @focus="revealSettingsTab(tab.key)"
                 @keydown="handleSettingsTabKeydown($event, tab.key)"
               >
                 <span class="settings-tab-icon">
@@ -42,6 +45,15 @@
               </button>
             </div>
           </nav>
+          <button
+            v-if="compactSettings && canShowSave"
+            type="submit"
+            class="btn btn-primary shrink-0 whitespace-nowrap !px-3"
+            :aria-label="t('admin.settings.saveSettings')"
+            :disabled="saving || loadFailed"
+          >
+            {{ saving ? t("admin.settings.saving") : t("common.save") }}
+          </button>
         </div>
 
         <LeyiaSettings v-if="activeTab === 'leyia'" />
@@ -8893,7 +8905,7 @@
         </div>
 
         <!-- Save dock — sticky so long tabs never require scrolling to the end -->
-        <div v-show="activeTab !== 'backup' && activeTab !== 'leyia'" class="settings-save-dock">
+        <div v-if="!compactSettings && canShowSave" class="settings-save-dock">
           <button
             type="submit"
             :disabled="saving || loadFailed"
@@ -8966,7 +8978,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { useMediaQuery, useResizeObserver } from "@vueuse/core";
 import { listPlatformIds } from "@/constants/platformCatalog";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
@@ -9098,6 +9111,47 @@ type SettingsTab =
   | "email"
   | "backup";
 const activeTab = ref<SettingsTab>("general");
+const compactSettings = useMediaQuery("(max-width: 767px)");
+const canShowSave = computed(() => activeTab.value !== "backup" && activeTab.value !== "leyia");
+// The header can wrap with longer shortcuts and on smaller screens.
+const settingsPage = ref<HTMLElement>();
+let inputFrame = 0;
+function revealSettingsInput() {
+  if (!compactSettings.value) return;
+  cancelAnimationFrame(inputFrame);
+  inputFrame = requestAnimationFrame(() => {
+    const field = document.activeElement;
+    if (!field?.matches('input, textarea, select') || !settingsPage.value?.contains(field)) return;
+    const viewport = window.visualViewport;
+    const offset = viewport?.offsetTop ?? 0;
+    const bottom = offset + (viewport?.height ?? window.innerHeight) - 12;
+    const strip = settingsPage.value.querySelector('.settings-tabs-shell');
+    const top = Math.max(offset, strip?.getBoundingClientRect().bottom ?? 0) + 12;
+    const rect = field.getBoundingClientRect();
+    if (rect.top < top || rect.bottom > bottom) {
+      const target = top + Math.max(0, (bottom - top - rect.height) / 2);
+      window.scrollBy({ top: rect.top - target, behavior: 'instant' });
+    }
+  });
+}
+let headerObserver: ResizeObserver | undefined;
+onMounted(() => {
+  window.visualViewport?.addEventListener('resize', revealSettingsInput);
+  window.addEventListener('resize', revealSettingsInput);
+  const header = settingsPage.value?.closest(".minimal-shell")?.querySelector("header.glass");
+  if (!header || typeof ResizeObserver === "undefined") return;
+  headerObserver = new ResizeObserver(() => {
+    settingsPage.value?.style.setProperty("--settings-top", header.getBoundingClientRect().height + "px");
+  });
+  headerObserver.observe(header);
+});
+onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', revealSettingsInput);
+  window.removeEventListener('resize', revealSettingsInput);
+  cancelAnimationFrame(inputFrame);
+  headerObserver?.disconnect();
+});
+
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
   { key: "agreement" as SettingsTab, icon: "document" as const },
@@ -9120,8 +9174,29 @@ const settingsTabKeyboardActions = {
   End: "last",
 } as const;
 
+const tabTrack = ref<HTMLElement>();
+function updateTabEdges() {
+  const track = tabTrack.value;
+  if (!track) return;
+  track.classList.toggle("has-previous", track.scrollLeft > 1);
+  track.classList.toggle("has-next", track.scrollLeft + track.clientWidth < track.scrollWidth - 1);
+}
+function revealSettingsTab(tab: SettingsTab) {
+  const track = tabTrack.value;
+  const item = track?.querySelector("#settings-tab-" + tab);
+  if (!item || !track) return;
+  const rect = item.getBoundingClientRect();
+  const bounds = track.getBoundingClientRect();
+  const inset = compactSettings.value ? 44 : 0;
+  if (rect.left < bounds.left + inset || rect.right > bounds.right - inset) {
+    track.scrollLeft += rect.left - bounds.left + (rect.width - bounds.width) / 2;
+  }
+  updateTabEdges();
+}
+useResizeObserver(tabTrack, () => revealSettingsTab(activeTab.value));
 function selectSettingsTab(tab: SettingsTab): void {
   activeTab.value = tab;
+  revealSettingsTab(tab);
 }
 
 function focusSettingsTab(tab: SettingsTab): void {
@@ -13423,21 +13498,34 @@ watch(
 
 /* ============ 系统设置 Tab 导航 ============ */
 .settings-tabs-shell {
-  @apply sticky z-20 -mx-1 rounded-2xl border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
-  top: 4.75rem;
+  @apply sticky z-20 flex items-center gap-2 rounded-2xl border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
+  top: var(--settings-top, 79px);
   box-shadow:
     0 12px 28px rgb(15 23 42 / 0.07),
     0 1px 0 rgb(255 255 255 / 0.9) inset;
 }
 
 .settings-tabs-scroll {
-  @apply overflow-x-auto;
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+  @apply min-w-0 flex-1 overflow-x-auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--leyia-rule) transparent;
 }
 
 .settings-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  height: 4px;
+}
+
+@media (max-width: 767px) {
+  .settings-tabs-scroll {
+    --fade-start: 0px;
+    --fade-end: 0px;
+    mask-image: linear-gradient(to right,
+      transparent, black var(--fade-start),
+      black calc(100% - var(--fade-end)), transparent calc(100% - var(--fade-end) / 3));
+  }
+  .settings-tabs-scroll.has-previous { --fade-start: 36px; }
+  .settings-tabs-scroll.has-next { --fade-end: 44px; }
 }
 
 .settings-tabs {
@@ -13450,11 +13538,11 @@ watch(
 
 @media (min-width: 768px) {
   .settings-tabs {
-    @apply min-w-full;
+    @apply w-full min-w-max;
   }
 
   .settings-tab {
-    @apply min-w-0 flex-1 basis-0 overflow-hidden px-2 text-[13px];
+    @apply min-w-max grow px-2 text-[13px];
   }
 
   .settings-tab-icon {
@@ -13513,7 +13601,11 @@ watch(
 }
 
 .settings-tab-label {
-  @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap leading-none;
+  @apply shrink-0 whitespace-nowrap leading-none;
+}
+
+.settings-page :deep(:is(input, select, textarea, button)) {
+  scroll-margin-block: calc(var(--settings-top, 79px) + 4rem) 1rem;
 }
 
 /* ============ 系统设置 保存浮标 ============ */
@@ -13529,6 +13621,9 @@ watch(
 /* Dark-mode overrides for the settings tabs shell. Kept in an UNSCOPED block
    because Vue's scoped-CSS compiler was dropping the `:global(.dark) ...`
    rules in the production build, leaving inactive tabs unreadable on dark. */
+@media (min-width: 768px) {
+  .minimal-shell:has(.settings-page) { --workspace-gutter: clamp(20px, 1.65vw, 32px); }
+}
 .dark .settings-tabs-shell {
   border-color: rgb(51 65 85 / 0.65);
   background: rgb(15 23 42 / 0.86);

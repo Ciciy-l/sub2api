@@ -34,15 +34,18 @@
         <select v-model="selectedGroupId" aria-label="Channel filter"><option value="all">{{ zh?'全部渠道':'All channels' }}</option><option v-for="g in groupOptions" :key="g.id" :value="g.id">{{ g.name }}</option></select>
         <select v-model="selectedRate" aria-label="Rate"><option value="all">{{ zh?'全部倍率':'All rates' }}</option><option v-for="r in rates" :key="r" :value="r">×{{ r }}</option></select>
       </div>
-      <nav class="vendor-filters catalog-vendors" :aria-label="zh ? '厂商' : 'Vendors'">
-        <button v-for="brand in ['all', ...platforms]" :key="brand" :aria-pressed="selectedPlatform===brand" @click="selectedPlatform=brand">
-          <PlatformIcon v-if="brand!=='all'" :platform="brand as GroupPlatform" size="xs" />{{ brand==='all' ? (zh?'全部':'All') : platformLabel(brand) }} <small>{{ counts[brand]||0 }}</small>
-        </button>
-      </nav>
+      <div class="catalog-toolbar">
+        <nav class="vendor-filters catalog-vendors" :aria-label="zh ? '厂商' : 'Vendors'">
+          <button v-for="brand in ['all', ...platforms]" :key="brand" :aria-pressed="selectedPlatform===brand" @click="selectedPlatform=brand">
+            <PlatformIcon v-if="brand!=='all'" :platform="brand as GroupPlatform" size="xs" />{{ brand==='all' ? (zh?'全部':'All') : platformLabel(brand) }} <small>{{ counts[brand]||0 }}</small>
+          </button>
+        </nav>
+        <CatalogViewSwitch v-model="view" />
+      </div>
       <section v-for="section in sections" :key="section.brand" class="vendor-section">
         <h2><PlatformIcon :platform="section.brand as GroupPlatform" size="sm" />{{ platformLabel(section.brand) }} <small>{{ section.models.length }}</small></h2>
-        <div class="tile-grid">
-          <ModelTile v-for="entry in section.models" :key="entry.key+':'+entry.offers.map(o=>o.group.id).join(',')" :offers="entry.offers" />
+        <div :class="view === 'cards' ? 'tile-grid' : 'model-list'">
+          <ModelTile :view="view" v-for="entry in section.models" :key="entry.key+':'+entry.offers.map(o=>o.group.id).join(',')" :offers="entry.offers" />
         </div>
       </section>
       <p v-if="!sections.length" class="card p-10 text-center">{{ t('modelPlaza.noSearchResult') }} <button class="btn btn-secondary" @click="reset">{{ t('common.reset') }}</button></p>
@@ -59,6 +62,8 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import Icon from '@/components/icons/Icon.vue'
 import ModelTile from './ModelTile.vue'
+import CatalogViewSwitch from './CatalogViewSwitch.vue'
+import { useCatalogView } from './catalogView'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import type {GroupPlatform} from '@/types'
 import {platformLabel} from '@/utils/platformColors'
@@ -82,6 +87,7 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
 const selectedPlatform = ref<string>('all')
 const selectedGroupId = ref<number | 'all'>('all')
 const selectedRate = ref<number | 'all'>('all')
+const view = useCatalogView('plaza')
 const searchQuery = ref('')
 
 

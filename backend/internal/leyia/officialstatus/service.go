@@ -57,12 +57,14 @@ func Decode(raw []byte, withRevision bool) (Settings, error) {
 }
 
 type Entry struct {
-	Provider string `json:"provider"`
-	State    string `json:"state"`
-	Title    string `json:"title,omitempty"`
-	Updated  string `json:"updated,omitempty"`
-	Checked  int64  `json:"checked,omitempty"`
-	Expires  int64  `json:"expires,omitempty"`
+	Services []ServiceState `json:"services,omitempty"`
+	Events   []Event        `json:"events,omitempty"`
+	Provider string         `json:"provider"`
+	State    string         `json:"state"`
+	Title    string         `json:"title,omitempty"`
+	Updated  string         `json:"updated,omitempty"`
+	Checked  int64          `json:"checked,omitempty"`
+	Expires  int64          `json:"expires,omitempty"`
 }
 type slot struct {
 	entry  Entry

@@ -32,9 +32,10 @@ it('renders bucket rates independently of redacted sample counts',async()=>{
 it.each([false,true])('loads analytics only after admin disclosure (%s)',async admin=>{
   ctx.isAdmin=admin
   ctx.getModels.mockClear()
-  const w=mount(Channel,{global:{stubs:{Icon:true,LoadingSpinner:true}}})
+  const w=mount(Channel,{global:{stubs:{Icon:true,OfficialStatus:{template:'<slot />'}}}})
   await flushPromises()
   expect(ctx.getModels).not.toHaveBeenCalled()
+  expect(w.get('#range button[aria-pressed=true]').text()).toContain('24h')
   const btn=w.findAll('button').find(b=>b.text().includes('advanced'))
   expect(!!btn).toBe(admin)
   if(btn){

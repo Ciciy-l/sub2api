@@ -1,8 +1,6 @@
 package officialstatus
 
-import (
-	"strings"
-)
+import "strings"
 
 type grokStatus struct {
 	Updated  string `json:"updated_at"`
@@ -28,13 +26,26 @@ func (d grokStatus) parse() Entry {
 			if c.ID == "api-console" || !strings.HasPrefix(c.ID, "api-") {
 				continue
 			}
+			_, main := required[c.ID]
+			name := title(c.Name)
+			if name == "" {
+				name = title(c.ID)
+			}
+			state := "unknown"
 			switch c.Status {
 			case "available":
-				required[c.ID] = true
+				if main {
+					required[c.ID] = true
+				}
+				state = "ok"
 			case "unavailable", "degraded", "partial_outage", "major_outage", "outage", "degraded_performance":
-				bad = append(bad, title(c.Name))
+				state = "issue"
+				bad = append(bad, name)
 			default:
 				unknown = true
+			}
+			if main || state != "ok" {
+				e.Services = append(e.Services, ServiceState{name, state})
 			}
 		}
 		if len(bad) > 0 {

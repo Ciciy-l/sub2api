@@ -1,45 +1,15 @@
 <template>
   <AppLayout>
-    <div class="monitor-workspace space-y-5 pb-12" data-monitor="v2">
-      <OfficialStatus />
-      <section class="card">
-        <header class="page-header monitor-summary">
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2 text-xs">
-              <span v-if="refreshing" class="inline-flex items-center gap-1 text-primary-600 dark:text-primary-300">
-                <LoadingSpinner size="sm" />
-                {{ t('channelMonitorV2.updating') }}
-              </span>
-              <span v-else class="page-title !text-xs !font-medium">{{ t('channelMonitorV2.healthMode.label') }} · {{ filter.range }}</span>
-              <span
-                v-if="snapshot && !snapshot.coverage.coverage_complete && !bootstrapActive"
-                class="badge badge-warning"
-              >
-                {{ t('channelMonitorV2.partialCoverage') }}
-              </span>
-              <span
-                v-if="bootstrapActive"
-                class="badge badge-primary inline-flex items-center gap-1"
-              >
-                <LoadingSpinner size="sm" />
-                {{ t('channelMonitorV2.bootstrap.progress', { percent: bootstrapPercent }) }}
-              </span>
-            </div>
-          </div>
-          <span v-if="snapshot" class="ml-auto text-xs text-gray-500 dark:text-dark-300">
-            {{ t('channelMonitorV2.updatedTo', { time: formatTime(snapshot.coverage.data_through) }) }} · {{ snapshot.config.refresh_interval_seconds }}s
-          </span>
-          <button
-            class="btn btn-secondary btn-icon flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600"
-            type="button"
-            :title="t('common.refresh')"
-            :disabled="loading"
-            @click="reload(false)"
-          >
-            <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
-          </button>
-        </header>
-
+    <div class="monitor-workspace pb-12" data-monitor="v2">
+      <div class="traffic-v2">
+      <OfficialStatus ref="official">
+        <span v-if="snapshot && !metricsUnavailable" id="stamp" class="meta" :title="snapshot.config.refresh_interval_seconds+'s'">{{ t('channelMonitorV2.updatedTo', {time:formatTime(snapshot.coverage.data_through)}) }}</span>
+        <div id="range" class="seg" role="group" :aria-label="t('channelMonitorV2.timeRange')" :style="{'--n':ranges.length,'--i':ranges.findIndex(r=>r.value===filter.range)}">
+          <button v-for="o in ranges" :key="o.value" :aria-pressed="o.value===filter.range" @click="setRange(o.value)">{{o.label}}</button>
+        </div>
+        <button class="btn btn-secondary btn-icon" :title="t('common.refresh')" :aria-label="t('common.refresh')" :disabled="refreshing||loading" @click="reload(false);official?.refresh()"><Icon name="refresh" size="sm" :class="{'animate-spin':refreshing||loading}"/></button>
+      </OfficialStatus>
+      <span v-if="snapshot&&!snapshot.coverage.coverage_complete&&!bootstrapActive" class="badge badge-warning">{{t('channelMonitorV2.partialCoverage')}}</span>
         <!-- First-upgrade silent backfill: show until 30d product window is covered -->
         <div
           v-if="bootstrapActive"
@@ -76,30 +46,8 @@
         </div>
 
 
-        <div class="monitor-toolbar flex flex-wrap items-center gap-2 px-4 py-3 sm:gap-2 sm:px-5">
-          <div
-            v-segment class="tabs inline-flex shrink-0"
-            role="group"
-            :aria-label="t('channelMonitorV2.timeRange')"
-          >
-            <button
-              v-for="option in ranges"
-              :key="option.value"
-              type="button"
-              class="tab !px-2 !py-1 text-xs sm:!px-2.5"
-              :class="filter.range === option.value ? 'tab-active' : ''"
-              @click="setRange(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-
-          <button class="btn btn-ghost btn-sm ml-auto" :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">
-            {{ t('channelMonitorV2.filterToggle') }}{{ filterCount ? ' · '+filterCount : '' }}
-            <Icon name="chevronDown" size="sm" :class="{'rotate-180':filtersOpen}" />
-          </button>
-          <button v-if="hasDimensionFilter" class="text-xs text-primary-600 dark:text-primary-300" @click="clearDimensions">{{ t('channelMonitorV2.clearFilters') }}</button>
-          <div v-if="filtersOpen" class="flex w-full flex-wrap gap-2">
+      <TrafficPanel v-if="snapshot && matrix && !metricsUnavailable" :snapshot="snapshot" :matrix="matrixRows" :coverage="matrix.coverage" :admin="isAdmin" :throughput="showThroughput">
+        <template #platform>
           <FilterMultiSelect
             v-model="filter.platforms"
             compact
@@ -107,6 +55,14 @@
             :all-label="t('channelMonitorV2.filters.allPlatforms')"
             :options="platformOptions"
           />
+
+          <button class="btn btn-ghost btn-sm refine" :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">
+            {{ t('channelMonitorV2.filterToggle') }}{{ filterCount ? ' · '+filterCount : '' }}
+            <Icon name="chevronDown" size="sm" :class="{'rotate-180':filtersOpen}" />
+          </button>
+          <button v-if="hasDimensionFilter" class="text-xs text-primary-600 dark:text-primary-300" @click="clearDimensions">{{ t('channelMonitorV2.clearFilters') }}</button>
+        </template>
+        <div v-if="filtersOpen" class="monitor-toolbar flex flex-wrap items-center gap-2 px-4 pb-2">
           <FilterMultiSelect
             v-model="selectedGroupIds"
             compact
@@ -121,65 +77,10 @@
             :all-label="t('channelMonitorV2.filters.allModels')"
             :options="modelOptions"
           />
-          </div>
         </div>
-      </section>
-
-      <!-- Overview KPI: success · TTFT · tokens/s(optional) · cache · (+ RPM when throughput visible) -->
-      <section
-        v-if="snapshot"
-        class="monitor-kpis grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3"
-        :class="showThroughput ? 'xl:grid-cols-5' : 'xl:grid-cols-4'"
-        :aria-label="t('channelMonitorV2.summaryAria')"
-      >
-        <MetricCell
-          :label="t('channelMonitorV2.metrics.successRate')"
-          :value="formatPercent(1 - snapshot.metrics.error_rate)"
-          :detail="t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(snapshot.metrics.error_rate) })"
-          :state="snapshot.health.error_rate"
-        />
-        <MetricCell
-          :label="t('channelMonitorV2.metrics.ttftP50')"
-          :value="formatMs(snapshot.metrics.ttft.p50_ms)"
-          :detail="latencyKpiSecondary(snapshot.metrics.ttft)"
-          :title="latencyDetail(snapshot.metrics.ttft)"
-          :state="ttftCellState(snapshot.health.ttft, snapshot.metrics.ttft)"
-        />
-        <MetricCell
-          v-if="showThroughput"
-          :label="t('channelMonitorV2.metrics.tps')"
-          :value="formatTps(snapshot.metrics.tpm)"
-          :detail="t('channelMonitorV2.metrics.tpsDetail')"
-          :title="exactTps(snapshot.metrics.tpm)"
-        />
-        <MetricCell
-          :label="t('channelMonitorV2.metrics.cacheRate')"
-          :value="formatPercent(snapshot.metrics.cache_rate)"
-          :detail="t('channelMonitorV2.metrics.cacheDetail')"
-          :state="snapshot.health.cache || snapshot.health.overall"
-        />
-        <MetricCell
-          v-if="showThroughput"
-          :label="t('channelMonitorV2.metrics.rpm')"
-          :value="formatRate(snapshot.metrics.rpm)"
-          :detail="t('channelMonitorV2.metrics.rpmDetail')"
-          :title="exactRate(snapshot.metrics.rpm)"
-        />
-      </section>
-      <section
-        v-else-if="loading"
-        class="monitor-kpis grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3"
-        :class="showThroughput ? 'xl:grid-cols-5' : 'xl:grid-cols-4'"
-        aria-hidden="true"
-      >
-        <div
-          v-for="i in (showThroughput ? 5 : 4)"
-          :key="i"
-          class="h-24 animate-pulse rounded-2xl bg-gray-50 dark:bg-dark-900/30"
-        />
-      </section>
-
-      <StatusRows v-if="matrix" :matrix="matrixRows" :coverage="matrix.coverage" :period="filter.range" />
+      </TrafficPanel>
+      <div v-else class="card py-10 text-center" role="status">{{refreshing||loading?t('channelMonitorV2.updating'):t('channelMonitorV2.loadFailed')}}</div>
+      </div>
       <div v-if="isAdmin">
         <button class="btn btn-ghost btn-sm" :aria-expanded="advanced" @click="advanced=!advanced">
           {{ t('channelMonitorV2.advanced') }} <Icon name="chevronDown" size="sm" :class="{'rotate-180':advanced}" />
@@ -233,7 +134,7 @@
                     </div>
                   </td>
                   <td>
-                    <span class="block">{{ formatPercent(1 - row.metrics.error_rate) }}</span>
+                    <span class="block">{{ row.metrics.has_requests===false?'—':formatPercent(row.metrics.success_rate ?? (1-row.metrics.error_rate)) }}</span>
                     <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(row.metrics.error_rate) }) }}</small>
                   </td>
                   <td>
@@ -241,7 +142,7 @@
                     <small class="text-xs text-gray-400">{{ latencyDetail(row.metrics.ttft) }}</small>
                   </td>
                   <td v-if="showThroughput" :title="exactTps(row.metrics.tpm)">{{ formatTps(row.metrics.tpm) }}</td>
-                  <td>{{ formatPercent(row.metrics.cache_rate) }}</td>
+                  <td>{{ row.metrics.has_cache_sample===false?'—':formatPercent(row.metrics.cache_rate) }}</td>
                   <td v-if="showThroughput">{{ formatRate(row.metrics.rpm) }}</td>
                 </tr>
               </tbody>
@@ -334,7 +235,7 @@
                     </strong>
                   </td>
                   <td>
-                    <span class="block">{{ formatPercent(1 - row.metrics.error_rate) }}</span>
+                    <span class="block">{{ row.metrics.has_requests===false?'—':formatPercent(row.metrics.success_rate ?? (1-row.metrics.error_rate)) }}</span>
                     <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(row.metrics.error_rate) }) }}</small>
                   </td>
                   <td>
@@ -342,7 +243,7 @@
                     <small class="text-xs text-gray-400">{{ latencyDetail(row.metrics.ttft) }}</small>
                   </td>
                   <td v-if="showThroughput" :title="exactTps(row.metrics.tpm)">{{ formatTps(row.metrics.tpm) }}</td>
-                  <td>{{ formatPercent(row.metrics.cache_rate) }}</td>
+                  <td>{{ row.metrics.has_cache_sample===false?'—':formatPercent(row.metrics.cache_rate) }}</td>
                   <td v-if="showThroughput">{{ formatRate(row.metrics.rpm) }}</td>
                 </tr>
               </tbody>
@@ -375,16 +276,14 @@
 
 <script setup lang="ts">
 import OfficialStatus from "@/components/user/monitor/OfficialStatus.vue"
-import StatusRows from '@/components/user/monitor/StatusRows.vue'
-import { vSegment } from '@/components/common/segment'
+import TrafficPanel from '@/components/user/monitor/TrafficPanel.vue'
+import '@/features/channel-monitor-v2/traffic.css'
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
-import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import FilterMultiSelect from '@/features/channel-monitor-v2/FilterMultiSelect.vue'
-import MetricCell from '@/features/channel-monitor-v2/MetricCell.vue'
 import MonitorRankBadge from '@/features/channel-monitor-v2/MonitorRankBadge.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -404,7 +303,6 @@ import type {
   MonitorUserRow,
 } from '@/api/channelMonitorV2'
 import {
-  formatLatencyKpiSecondary,
   formatLatencyPrivacy,
   formatMonitorMs,
   formatMonitorPercent,
@@ -413,11 +311,11 @@ import {
   tokensPerSecondFromTpm,
   healthScoreClass,
   monitorErrorCategoryLabel,
-  ttftDisplayState,
 } from '@/features/channel-monitor-v2/monitorFormat'
 
 type Tab = 'models' | 'errors' | 'users'
 
+const official = ref<InstanceType<typeof OfficialStatus>>()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -460,6 +358,7 @@ const matrix = ref<MonitorMatrixResponse | null>(null)
 const modelRows = ref<MonitorModelRow[]>([])
 const errorRows = ref<MonitorErrorRow[]>([])
 const userRows = ref<MonitorUserRow[]>([])
+const metricsUnavailable = ref(false)
 const loading = ref(false)
 const tabLoading = ref(false)
 const refreshing = ref(false)
@@ -562,7 +461,7 @@ function csv(value: unknown) {
   return typeof value === 'string' ? value.split(',').filter(Boolean) : []
 }
 function parseRange(value: unknown): MonitorRange {
-  return ['90m', '24h', '7d', '30d'].includes(String(value)) ? (value as MonitorRange) : '90m'
+  return ['90m', '24h', '7d', '30d'].includes(String(value)) ? (value as MonitorRange) : '24h'
 }
 function parseTab(value: unknown, allowUsers: boolean): Tab {
   const allowed: Tab[] = allowUsers ? ['models', 'errors', 'users'] : ['models', 'errors']
@@ -596,8 +495,12 @@ async function loadMetrics(signal?: AbortSignal, id = sequence) {
   const [nextSnapshot, nextMatrix] = await Promise.all([
     api.getSnapshot(filter.value, isAdmin.value, signal),
     api.getMatrix(filter.value, 'platform_group', isAdmin.value, signal),
-  ])
+  ]).catch(error => {
+    if (id === sequence && !signal?.aborted) metricsUnavailable.value = true
+    throw error
+  })
   if (id !== sequence) return
+  metricsUnavailable.value = false
   snapshot.value = nextSnapshot
   matrix.value = nextMatrix
   scheduleAutoRefresh()
@@ -715,9 +618,6 @@ function drillModel(row: MonitorModelRow) {
 function formatRate(value: number) {
   return formatMonitorThroughput(value)
 }
-function exactRate(value: number) {
-  return Intl.NumberFormat(locale.value || undefined, { maximumFractionDigits: 2 }).format(value || 0)
-}
 function formatTps(tpm: number | null | undefined) {
   return formatMonitorTokensPerSecond(tpm)
 }
@@ -732,9 +632,6 @@ function formatPercent(value: number) {
 function formatMs(value: number | null) {
   return formatMonitorMs(value)
 }
-function ttftCellState(state: HealthState | undefined, metric: { p50_ms: number | null; sample_count?: number }) {
-  return ttftDisplayState(state, metric)
-}
 function latencyDetail(metric: {
   p50_ms: number | null
   p90_ms?: number | null
@@ -742,14 +639,6 @@ function latencyDetail(metric: {
   avg_ms?: number | null
 }) {
   return formatLatencyPrivacy(metric.p50_ms, metric.p90_ms, metric.avg_ms, metric.p95_ms)
-}
-/** KPI secondary: AVG · P90 under the P50 primary value. */
-function latencyKpiSecondary(metric: {
-  p90_ms?: number | null
-  p95_ms: number | null
-  avg_ms?: number | null
-}) {
-  return formatLatencyKpiSecondary(metric.avg_ms, metric.p90_ms, metric.p95_ms)
 }
 function formatTime(value: string) {
   return new Intl.DateTimeFormat(locale.value || undefined, {
@@ -789,6 +678,9 @@ watch(
     syncQuery()
     const rangeChanged = filter.value.range !== lastRange
     lastRange = filter.value.range
+    modelRows.value = []
+    errorRows.value = []
+    userRows.value = []
     if (rangeChanged) void reload(true)
     else void reloadMetricsOnly(true)
   },

@@ -15,7 +15,7 @@ function read(rel: string) {
 describe('channel-monitor-v2 design system structure', () => {
   it('user ChannelStatus V2 shell uses page-header, card, btn, tabs utilities', () => {
     // Route wrapper may switch V1/V2; design chrome lives on the V2 implementation.
-    const src = read('views/user/ChannelStatusV2View.vue')
+    const src = read('views/user/ChannelStatusV2View.vue') + read('components/user/monitor/OfficialStatus.vue')
     expect(src).toContain('page-header')
     expect(src).toContain('page-title')
     expect(src).toContain('class="card')
@@ -29,7 +29,9 @@ describe('channel-monitor-v2 design system structure', () => {
     expect(src).toContain('filtersOpen')
     expect(src).toContain('v-if="isAdmin"')
     expect(src).toContain('v-if="advanced"')
-    expect(src.indexOf('summaryAria')).toBeLessThan(src.indexOf('<StatusRows'))
+    const panel = read('components/user/monitor/TrafficPanel.vue')
+    expect(panel).toContain('id="kpis"')
+    expect(panel.indexOf('id="kpis"')).toBeLessThan(panel.indexOf('id="list"'))
     // No page-level fixed min-width that forces viewport horizontal scroll
     expect(src).not.toMatch(/min-width:\s*980px/)
     expect(src).not.toMatch(/min-w-\[980px\]/)

@@ -33,3 +33,21 @@ it.each(['unknown','stale','failed','loading','issue','quiet'])('never greens an
   expect(w.find('.alertline').exists()).toBe(state==='issue')
   w.unmount()
 })
+it('keeps verified notices visible when folded, only offers real progress and renders plain text',async()=>{
+  api.locale.value='zh'
+  api.get.mockResolvedValueOnce({data:[{provider:'claude',state:'issue',events:[
+    {title:'<img src=x>',affected:['Claude API'],stage:'identified',updates:[{at:'2026-12-30T00:00:00Z',stage:'identified',text:'<script>bad</script>'}]},
+    {title:'Latency',affected:['Claude API'],updates:[]},
+  ]}]})
+  const w=mount(OfficialStatus);await flushPromises()
+  expect(w.findAll('.incident')).toHaveLength(2)
+  expect(w.findAll('button.inc-trigger')).toHaveLength(1)
+  expect(w.find('img,script').exists()).toBe(false)
+  await w.get('.of-vendor').trigger('click');expect(w.get('#ofAll').attributes('aria-expanded')).toBe('true')
+  await w.get('#ofAll').trigger('click');expect(w.findAll('.incident')).toHaveLength(2)
+  await w.get('button.inc-trigger').trigger('click');expect(w.get('.incident .reveal').text()).toContain('已定位');w.unmount()
+})
+it('suppresses expired event text and update controls even on an older client response',async()=>{
+  api.get.mockResolvedValueOnce({data:[{provider:'deepseek',state:'issue',expires:1,title:'old notice',events:[{title:'old notice',affected:['API']}]}]})
+  const w=mount(OfficialStatus);await flushPromises();expect(w.text()).not.toContain('old notice');expect(w.find('button.inc-trigger').exists()).toBe(false);w.unmount()
+})

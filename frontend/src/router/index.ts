@@ -4,6 +4,7 @@
  */
 
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { isChannelMonitorV2Mode } from '@/utils/featureFlags'
 import { checkSiteUpdate, isChunkError } from '@/features/siteUpdate/monitor'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -768,10 +769,20 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
     // Scroll to saved position when using browser back/forward
     if (savedPosition) {
       return savedPosition
+    }
+    // On the V2 monitor a filter change only replaces the query of the current list.
+    if (
+      to.name === 'ChannelStatus' &&
+      from.name === to.name &&
+      to.path === from.path &&
+      to.hash === from.hash &&
+      isChannelMonitorV2Mode()
+    ) {
+      return false
     }
     // Scroll to top for new routes
     return { top: 0 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { MonitorCoverage, MonitorMatrixRow, MonitorSnapshot } from '@/api/channelMonitorV2'
+import type { MonitorCoverage, MonitorFilter, MonitorMatrixRow, MonitorSnapshot } from '@/api/channelMonitorV2'
 import {
   display,
   fmt,
@@ -15,9 +15,12 @@ import {
   type Signal
 } from '@/features/channel-monitor-v2/trafficMetrics'
 import TrafficChart from './TrafficChart.vue'
+import ChannelDiagnostics from './ChannelDiagnostics.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 const props = defineProps<{
+  filter: MonitorFilter
+  refreshing: boolean
   snapshot: MonitorSnapshot
   matrix: MonitorMatrixRow[]
   coverage: MonitorCoverage
@@ -310,7 +313,7 @@ const toggle = (id: string) => {
             }}<template v-if="admin">
               · {{ tr('首字计时样本', 'TTFT samples') }} {{ fmt(r.m.metrics.ttft.sample_count) }}</template
             >
-            ·
+            <template v-if="admin || ['idle','low'].includes(r.value.state) || r.value.lat == null || r.value.cache == null"> · </template>
             {{
               r.value.state === 'idle'
                 ? tr('无请求，不能据此判断故障。', 'No requests, health unknown.')
@@ -330,6 +333,13 @@ const toggle = (id: string) => {
             >
           </p>
         </div>
+        <ChannelDiagnostics
+          v-if="admin && expanded === r.id && r.m.metrics.request_count > 0"
+          :row="r.m"
+          :filter="filter"
+          :coverage="coverage"
+          :refreshing="refreshing"
+        />
       </template>
       <div v-if="!visible.length" class="empty">
         {{

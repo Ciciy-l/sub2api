@@ -13,31 +13,30 @@ function read(rel: string) {
 }
 
 describe('channel-monitor-v2 design system structure', () => {
-  it('user ChannelStatus V2 shell uses page-header, card, btn, tabs utilities', () => {
+  it('V2 keeps the dashboard shell and scopes analysis to channel rows', () => {
     // Route wrapper may switch V1/V2; design chrome lives on the V2 implementation.
     const src = read('views/user/ChannelStatusV2View.vue') + read('components/user/monitor/OfficialStatus.vue')
     expect(src).toContain('page-header')
     expect(src).toContain('page-title')
     expect(src).toContain('class="card')
     expect(src).toContain('btn btn-secondary')
-    expect(src).toContain('class="tab')
-    expect(src).toContain('tab-active')
+    expect(src).toContain('id="range"')
+    expect(src).toContain(':aria-pressed')
     expect(src).toContain('badge badge-warning')
     // Compact single-row toolbar
     expect(src).toContain('monitor-toolbar')
     expect(src).toContain('clearFilters')
     expect(src).toContain('filtersOpen')
-    expect(src).toContain('v-if="isAdmin"')
-    expect(src).toContain('v-if="advanced"')
+    expect(src).not.toContain('role="tablist"')
+    expect(src).not.toContain('getUsers(')
     const panel = read('components/user/monitor/TrafficPanel.vue')
     expect(panel).toContain('id="kpis"')
     expect(panel.indexOf('id="kpis"')).toBeLessThan(panel.indexOf('id="list"'))
     // No page-level fixed min-width that forces viewport horizontal scroll
     expect(src).not.toMatch(/min-width:\s*980px/)
     expect(src).not.toMatch(/min-w-\[980px\]/)
-    // Dense tables scroll internally
-    expect(src).toMatch(/max-h-\[min\(52vh/)
-    expect(src).toContain('overflow-auto')
+    expect(panel).toContain('<ChannelDiagnostics')
+    expect(panel).toContain('admin && expanded === r.id')
     expect(src).not.toContain('MonitorTrendChart')
     expect(src).not.toContain('RelayPulseMatrix')
     expect(src).toContain("'platform_group'")

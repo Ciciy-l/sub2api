@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/leyia/smartkey"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSmartRequestTierQuote(t *testing.T) {
@@ -45,4 +47,31 @@ func TestSmartPreflightSkipsBlockedAccount(t *testing.T) {
 	a.RateMultiplier = &upstream
 	require.False(t, smartReady(ctx, g, a, "other", 1))
 	require.True(t, smartReady(ctx, g, a, "other", 2))
+}
+
+func TestSmartQuoteUsesChannelBillingModel(t *testing.T) {
+	price := .02
+	for _, tc := range []struct {
+		source, allowed string
+		want            error
+	}{
+		{BillingModelSourceRequested, "original", nil},
+		{BillingModelSourceRequested, "target", smartkey.ErrModelRestricted},
+		{BillingModelSourceChannelMapped, "original", smartkey.ErrModelRestricted},
+		{BillingModelSourceChannelMapped, "target", nil},
+		{BillingModelSourceResponse, "original", smartkey.ErrModelRestricted},
+		{BillingModelSourceUpstream, "target", smartkey.ErrNoRoute},
+	} {
+		t.Run(tc.source+"/"+tc.allowed, func(t *testing.T) {
+			g := &Group{ID: 31, Platform: PlatformOpenAI, ModelPricing: []ChannelModelPricing{{Models: []string{"original", "target"}, Platform: PlatformOpenAI, BillingMode: BillingModePerRequest, PerRequestPrice: &price}}}
+			ch := Channel{ID: 1, Status: StatusActive, GroupIDs: []int64{31}, RestrictModels: true, BillingModelSource: tc.source,
+				ModelMapping: map[string]map[string]string{PlatformOpenAI: {"original": "target"}},
+				ModelPricing: []ChannelModelPricing{{Models: []string{tc.allowed}, Platform: PlatformOpenAI, BillingMode: BillingModePerRequest, PerRequestPrice: &price}}}
+			channels := new(ChannelService)
+			channels.cache.Store(populateChannelCache([]Channel{ch}, map[int64]string{31: PlatformOpenAI}))
+			r := &SmartRouting{Pricing: NewModelPricingResolver(channels, &BillingService{})}
+			_, _, err := r.quote(t.Context(), g, "original", 1, time.Now(), "", "")
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

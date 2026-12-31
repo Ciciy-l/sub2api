@@ -74,13 +74,14 @@ func (r *SmartRouting) quote(ctx context.Context, g *Group, model string, rate f
 					bill = mapped
 				}
 			}
-			// Keep the existing smart prefilter. Only a restriction confirmed
-			// against the gateway's billing model can explain a local 404.
-			if checkRestricted(lk, g.ID, model) {
-				target := billingModelForRestriction(mapping.BillingModelSource, model, mapped)
-				if target == "" || (target != model && !checkRestricted(lk, g.ID, target)) {
+			// Use the gateway's billing model, before choosing a group. An
+			// upstream-dependent model cannot prove a channel-only rejection.
+			target := billingModelForRestriction(mapping.BillingModelSource, model, mapped)
+			if target == "" {
+				if checkRestricted(lk, g.ID, model) {
 					return 0, "", smartkey.ErrNoRoute
 				}
+			} else if checkRestricted(lk, g.ID, target) {
 				restriction = smartkey.ErrModelRestricted
 			}
 		}

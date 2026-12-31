@@ -41,6 +41,19 @@ for i in {1..50};do if [[ $(sql -c 'SELECT count(*) FROM usage_logs') == 3 ]];th
 [[ $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=1') == $(sql -c 'SELECT sum(actual_cost) FROM usage_logs WHERE api_key_id=2') ]]
 echo 'Smart key isolation, billing and pre-send failover passed.'
 
+# Only the disposable lab has these fixtures. Retain the first success
+# outside the 30-row page, then force a real selection on a different group.
+for phase in start switch; do
+ if [[ $phase == switch ]]; then
+  sql -c "INSERT INTO leyia.routing_logs(user_id,key_id,group_id,model,strategy,reason,status,effective_rate,request_ref) SELECT 1,1,31,'gpt-4o','cost','cost',200,0.3,'fixture-'||n FROM generate_series(1,31)n"
+ fi
+ docker exec -i -e PHASE="$phase" "$n-mock" node - < "$root/internal/leyia/smartkey/testdata/session.cjs"
+done
+for i in {1..50};do if [[ $(sql -c 'SELECT count(*) FROM usage_logs') == 7 ]];then break;fi;sleep .1;done
+[[ $(sql -c 'SELECT count(*) FROM usage_logs') == 7 ]]
+[[ $(sql -c 'SELECT count(*) FROM usage_billing_dedup') == 7 ]]
+[[ $(sql -c "SELECT count(*) FROM leyia.routing_logs WHERE length(session_tag)=64 AND session_tag NOT LIKE '%lab-a%'") == 3 ]]
+
 # Simulate a binding change by an administrator. This runs only on the fresh lab.
 [[ $(sql -c "SELECT count(*) FROM api_keys WHERE name='Lost receipt'") == 2 ]]
 sql -c 'UPDATE api_keys SET group_id=33 WHERE id=1'
@@ -89,5 +102,5 @@ probe('smart',503).then(()=>probe('regular',200)).catch(err=>{console.error(err.
 JS
 echo "Broken $fault: smart blocked, ordinary available."
 done
-[[ $(docker logs "$n-mock" 2>&1 | grep -c 'native_') == 5 ]]
+[[ $(docker logs "$n-mock" 2>&1 | grep -c 'native_') == 9 ]]
 [[ $(sql -c 'SELECT count(*) FROM leyia.routing_logs WHERE key_id=2') == 0 ]]

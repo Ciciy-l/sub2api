@@ -134,6 +134,9 @@ func (e *Engine) Finish(ev Event, status int) {
 	ev.Status = status
 	e.observe(ev, time.Now())
 	ev.Session = ""
+	if status < 200 || status >= 300 {
+		ev.Conversation = ""
+	}
 	select {
 	case e.events <- ev:
 	default:
@@ -195,7 +198,24 @@ func (e *Engine) Report(ctx context.Context, user, key int64) (Report, error) {
 		total /= float64(r.Compared)
 		r.Savings = &total
 	}
-	list, err := e.db.QueryContext(ctx, `SELECT group_id,created_at,model,strategy,reason,status,effective_rate,relative_saving,COALESCE(session_tag,'') FROM leyia.routing_logs WHERE user_id=$1 AND key_id=$2 AND created_at>=now()-interval '24 hours' ORDER BY created_at DESC,id DESC LIMIT 30`, user, key)
+	// Keep the response at 30 rows, but include the last success preceding
+	// that page for each of its conversations. The owner/time index bounds
+	// both scans. A single snapshot avoids races with new completions.
+	list, err := e.db.QueryContext(ctx, `WITH recent AS MATERIALIZED (
+ SELECT id,group_id,created_at,model,strategy,reason,status,effective_rate,relative_saving,session_tag
+ FROM leyia.routing_logs WHERE user_id=$1 AND key_id=$2 AND created_at>=now()-interval '24 hours'
+ ORDER BY created_at DESC,id DESC LIMIT 30
+), prior AS (
+ SELECT DISTINCT ON (l.session_tag,l.model) l.id,l.group_id,l.created_at,l.model,l.strategy,l.reason,l.status,l.effective_rate,l.relative_saving,l.session_tag
+ FROM leyia.routing_logs l
+ WHERE l.user_id=$1 AND l.key_id=$2 AND l.created_at>=now()-interval '24 hours'
+ AND l.status BETWEEN 200 AND 299 AND l.session_tag IS NOT NULL
+ AND (l.created_at,l.id)<(SELECT created_at,id FROM recent ORDER BY created_at,id LIMIT 1)
+ AND (l.session_tag,l.model) IN (SELECT session_tag,model FROM recent WHERE session_tag IS NOT NULL AND status BETWEEN 200 AND 299)
+ ORDER BY l.session_tag,l.model,l.created_at DESC,l.id DESC
+)
+SELECT group_id,created_at,model,strategy,reason,status,effective_rate,relative_saving,COALESCE(session_tag,'')
+FROM (SELECT * FROM recent UNION ALL SELECT * FROM prior) AS history ORDER BY created_at DESC,id DESC`, user, key)
 	if err != nil {
 		return r, err
 	}
@@ -208,6 +228,7 @@ func (e *Engine) Report(ctx context.Context, user, key int64) (Report, error) {
 		r.Recent = append(r.Recent, v)
 	}
 	markChanges(r.Recent)
+	r.Recent = r.Recent[:min(len(r.Recent), 30)]
 	return r, list.Err()
 }
 

@@ -75,6 +75,7 @@ func (e *Engine) run(ctx context.Context) {
 		case <-cleanup.C:
 			c, stop := context.WithTimeout(ctx, 2*time.Second)
 			_, _ = e.db.ExecContext(c, `DELETE FROM leyia.routing_logs WHERE id IN (SELECT id FROM leyia.routing_logs WHERE created_at<now()-interval '30 days' ORDER BY created_at LIMIT 50000);
+ UPDATE leyia.routing_logs SET session_tag=NULL WHERE id IN (SELECT id FROM leyia.routing_logs WHERE session_tag IS NOT NULL AND created_at<now()-interval '24 hours' LIMIT 50000);
  DELETE FROM leyia.smart_keys k WHERE NOT EXISTS (SELECT 1 FROM public.api_keys a WHERE a.id=k.key_id AND a.user_id=k.user_id AND a.deleted_at IS NULL)`)
 			stop()
 		}

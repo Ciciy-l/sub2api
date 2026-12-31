@@ -126,3 +126,21 @@ func (h *APIKeyHandler) SmartKeyIndex(c *gin.Context) {
 	}
 	response.Success(c, gin.H{"available": control.Enabled, "contract": 2, "active": active})
 }
+
+// LeyiaTerminalStatus reads the gateway's existing bounded SSE probe before
+// outer Ops middleware finalizes it. No second writer or response capture.
+func (w *opsCaptureWriter) LeyiaTerminalStatus() int {
+	state, _ := w.lockActive()
+	if state == nil {
+		return 0
+	}
+	defer state.mu.RUnlock()
+	if !state.terminalFound && (state.frameTruncated || !isOpsTerminalSSEFrame(state.probe)) {
+		return 0
+	}
+	parsed := state.terminalError
+	if terminal, ok := parseOpsSSEFailure(state.probe); ok {
+		parsed = terminal
+	}
+	return inferStreamFailureStatus(state.ctx, parsed)
+}

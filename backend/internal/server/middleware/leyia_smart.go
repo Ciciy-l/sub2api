@@ -2,8 +2,6 @@ package middleware
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -21,6 +19,9 @@ import (
 )
 
 func ProvideSmartKeyAuth(s *service.APIKeyService, subs *service.SubscriptionService, cfg *config.Config, pricing *service.ModelPricingResolver, scheduler *service.SchedulerSnapshotService) APIKeyAuthMiddleware {
+	if cfg != nil {
+		smartkey.ConfigureReportingKey(cfg.JWT.Secret)
+	}
 	s.SetSmartRouting(&service.SmartRouting{Pricing: pricing, Scheduler: scheduler})
 	return NewAPIKeyAuthMiddleware(s, subs, cfg)
 }
@@ -39,61 +40,30 @@ func smartRequest(c *gin.Context) bool {
 	return false
 }
 
-// Keep the historical precedence for clients supplying multiple headers.
-// A repeated field containing contradictory IDs is ambiguous, not evidence
-// of a conversation. Both affinity and reporting use this exact decision.
-func explicitSession(c *gin.Context) (string, bool) {
-	for _, name := range []string{"session_id", "x-session-id", "conversation_id"} {
-		var id string
-		for _, raw := range c.Request.Header.Values(name) {
-			v := strings.TrimSpace(raw)
-			if v == "" || len(v) > 512 {
-				continue
-			}
-			if strings.Contains(v, ",") || (id != "" && id != v) {
-				return "", true
-			}
-			id = v
-		}
-		if id != "" {
-			return id, true
-		}
+// The authenticated key has not yet been published to Gin at this point.
+// Resolve the same protocol-specific header as usage without mutating auth.
+func smartIdentity(c *gin.Context, body []byte, k *service.APIKey, model string) (string, string) {
+	source := c
+	if k.Group != nil && k.Group.Platform == service.PlatformGrok {
+		ctx := service.WithResolvedTargetPlatform(c.Request.Context(), k.Group.Platform)
+		source = &gin.Context{Request: c.Request.WithContext(ctx)}
 	}
-	return "", false
+	return smartkey.Identity(c.Request.Header, service.ExtractClientSessionID(source), body, k.ID, model, time.Now())
 }
 
-func smartSession(c *gin.Context, body []byte, key int64, model string) string {
-	value, found := explicitSession(c)
-	if !found {
-		for _, candidate := range []string{gjson.GetBytes(body, "prompt_cache_key").String(), gjson.GetBytes(body, "metadata.user_id").String()} {
-			if candidate != "" && len(candidate) <= 512 {
-				value = candidate
-				break
-			}
+func smartStatus(c *gin.Context) int {
+	result := smartkey.Terminal{Wire: c.Writer.Status(), Canceled: c.Request.Context().Err() != nil}
+	if result.Wire >= 200 && result.Wire < 300 && !result.Canceled {
+		result.RequestScoped = service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c)
+		if failure, ok := service.GetOpsStreamError(c); ok && !failure.NonStream {
+			result.HasMarker, result.Marked = true, failure.IntendedStatus
+			result.RequestScoped = result.RequestScoped || failure.RequestScoped
+		}
+		if probe, ok := c.Writer.(interface{ LeyiaTerminalStatus() int }); ok {
+			result.Captured = probe.LeyiaTerminalStatus()
 		}
 	}
-	if value == "" {
-		return ""
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", key, model, value))))
-}
-
-// A process-local pseudonym, not a credential or a user identifier. We cannot
-// infer a conversation from a shared prompt cache or a metadata.user_id.
-var conversationSalt = func() (s [32]byte) {
-	// crypto/rand.Read always fills the buffer or terminates the process.
-	_, _ = rand.Read(s[:])
-	return s
-}()
-
-func smartConversation(c *gin.Context, key int64, model string) string {
-	value, _ := explicitSession(c)
-	if value == "" {
-		return ""
-	}
-	mac := hmac.New(sha256.New, conversationSalt[:])
-	fmt.Fprintf(mac, "%d:%d:%s:%s", key, len(model), model, value)
-	return fmt.Sprintf("%x", mac.Sum(nil))
+	return result.Status()
 }
 
 func routeSmart(c *gin.Context, s *service.APIKeyService, subs *service.SubscriptionService, k *service.APIKey) (*service.APIKey, func()) {
@@ -146,7 +116,8 @@ func routeSmart(c *gin.Context, s *service.APIKeyService, subs *service.Subscrip
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 	defer cancel()
 	rid, _ := ctx.Value(ctxkey.ClientRequestID).(string)
-	event := smartkey.Event{Ref: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s", k.ID, rid)))), Key: k.ID, User: k.UserID, Model: model, Session: smartSession(c, body, k.ID, model), Conversation: smartConversation(c, k.ID, model)}
+	pin, tag := smartIdentity(c, body, k, model)
+	event := smartkey.Event{Ref: fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s", k.ID, rid)))), Key: k.ID, User: k.UserID, Model: model, Session: pin, Conversation: tag}
 	effort := gjson.GetBytes(body, "reasoning.effort").String()
 	if effort == "" {
 		effort = gjson.GetBytes(body, "reasoning_effort").String()
@@ -157,8 +128,6 @@ func routeSmart(c *gin.Context, s *service.APIKeyService, subs *service.Subscrip
 	}
 	SetOpsFallbackAPIKey(c, routed)
 	return routed, func() {
-		if c.Request.Context().Err() == nil {
-			e.Finish(event, c.Writer.Status())
-		}
+		e.Finish(event, smartStatus(c))
 	}
 }

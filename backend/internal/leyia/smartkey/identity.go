@@ -23,7 +23,7 @@ func ConfigureReportingKey(secret string) {
 		_, _ = rand.Read(key[:])
 	} else {
 		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte("leyia/smartkey/conversation/v1"))
+		_, _ = mac.Write([]byte("leyia/smartkey/conversation/v1"))
 		mac.Sum(key[:0])
 	}
 	reportingKey.Store(key)

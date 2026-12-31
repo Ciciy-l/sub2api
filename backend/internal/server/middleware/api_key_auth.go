@@ -165,6 +165,13 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
 			return
 		}
+		apiKey, finishSmart := routeSmart(c, apiKeyService, subscriptionService, apiKey)
+		if apiKey == nil {
+			return
+		}
+		if finishSmart != nil {
+			defer finishSmart()
+		}
 		if abortIfAPIKeyGroupUnavailable(c, apiKey) {
 			return
 		}

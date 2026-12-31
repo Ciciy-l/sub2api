@@ -203,6 +203,7 @@ func runMainServer(rt *graceful.Runtime) {
 	if err != nil {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}
+	defer startLeyiaUsage(cfg)()
 	defer app.Cleanup()
 	if app.PluginManager != nil {
 		if err := app.PluginManager.Start(context.Background()); err != nil {

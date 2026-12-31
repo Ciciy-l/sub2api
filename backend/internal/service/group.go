@@ -16,6 +16,7 @@ type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 
 type Group struct {
+	smartPrice     *smartPrice // request-local rate and pricing instant for smart routing
 	ID             int64
 	Name           string
 	Description    string

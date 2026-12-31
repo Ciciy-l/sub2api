@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -32,7 +33,8 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	// This fork publishes the matching release assets under its own repository.
+	githubRepo = "Ciciy-l/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -149,14 +151,14 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 	if err != nil {
 		// Return cached on error
 		if cached, cacheErr := s.getFromCache(ctx); cacheErr == nil && cached != nil {
-			cached.Warning = "Using cached data: " + err.Error()
+			cached.Warning = "GitHub release metadata unavailable. Showing cached information."
 			return cached, nil
 		}
 		return &UpdateInfo{
 			CurrentVersion: s.currentVersion,
 			LatestVersion:  s.currentVersion,
 			HasUpdate:      false,
-			Warning:        err.Error(),
+			Warning:        "GitHub release metadata unavailable. Check network and API rate limits.",
 			BuildType:      s.buildType,
 		}, nil
 	}
@@ -174,75 +176,50 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 		return err
 	}
 
+	if info.Warning != "" || info.Cached {
+		return updateFailure("METADATA", errors.New("no fresh release metadata"))
+	}
 	if !info.HasUpdate {
 		return ErrNoUpdateAvailable
 	}
 
-	return s.applyReleaseAssets(ctx, info.ReleaseInfo.Assets)
+	return s.applyReleaseAssets(ctx, info.LatestVersion, info.ReleaseInfo.Assets)
 }
 
 // applyReleaseAssets downloads the platform archive from the given release assets,
 // verifies its checksum, and atomically swaps the running binary.
 // Shared by PerformUpdate (latest) and RollbackToVersion (specific older version).
-func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []Asset) error {
-	// Find matching archive and checksum for current platform
-	archiveName := s.getArchiveName()
-	var downloadURL string
-	var checksumURL string
-
-	for _, asset := range releaseAssets {
-		if strings.Contains(asset.Name, archiveName) && !strings.HasSuffix(asset.Name, ".txt") {
-			downloadURL = asset.DownloadURL
-		}
-		if asset.Name == "checksums.txt" {
-			checksumURL = asset.DownloadURL
-		}
+func (s *UpdateService) applyReleaseAssets(ctx context.Context, version string, releaseAssets []Asset) error {
+	archive, sums, err := selectUpdateAssets(releaseAssets, version, s.getArchiveName())
+	if err != nil {
+		return updateFailure("ASSET", err)
 	}
-
-	if downloadURL == "" {
-		return fmt.Errorf("no compatible release found for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-
-	// SECURITY: Validate download URL is from trusted domain
-	if err := validateDownloadURL(downloadURL); err != nil {
-		return fmt.Errorf("invalid download URL: %w", err)
-	}
-	if checksumURL != "" {
-		if err := validateDownloadURL(checksumURL); err != nil {
-			return fmt.Errorf("invalid checksum URL: %w", err)
-		}
-	}
-
 	// Resolve canonical on-disk executable path (safe across multiple hot reloads on Linux
 	// where /proc/self/exe would otherwise follow a renamed ".backup" inode).
 	exePath, err := s.resolveExecutablePath()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return updateFailure("PATH", fmt.Errorf("failed to get executable path: %w", err))
 	}
 
-	exeDir := filepath.Dir(exePath)
-
-	// Create temp directory in the SAME directory as executable
-	// This ensures os.Rename is atomic (same filesystem)
-	tempDir, err := os.MkdirTemp(exeDir, ".sub2api-update-*")
+	tempDir, err := preflightUpdate(exePath)
 	if err != nil {
-		return fmt.Errorf("failed to create temp dir: %w", err)
+		return err
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
 	// Download archive
-	archivePath := filepath.Join(tempDir, filepath.Base(downloadURL))
-	if err := s.downloadFile(ctx, downloadURL, archivePath); err != nil {
-		return fmt.Errorf("download failed: %w", err)
+	archivePath := filepath.Join(tempDir, archive.Name)
+	if err := releaseRead(ctx, func() error { return s.downloadFile(ctx, archive.DownloadURL, archivePath) }); err != nil {
+		return updateFailure("DOWNLOAD", err)
 	}
-
-	// Verify checksum if available
-	if checksumURL != "" {
-		if err := s.verifyChecksum(ctx, archivePath, checksumURL); err != nil {
-			return fmt.Errorf("checksum verification failed: %w", err)
-		}
+	if st, e := os.Stat(archivePath); e != nil {
+		return updateFailure("DOWNLOAD", e)
+	} else if archive.Size > 0 && st.Size() != archive.Size {
+		return updateFailure("DOWNLOAD", errors.New("incomplete release archive"))
 	}
-
+	if err := s.verifyChecksum(ctx, archivePath, sums.DownloadURL); err != nil {
+		return updateFailure("CHECKSUM", err)
+	}
 	// Extract binary from archive (preserve .exe extension on Windows so preflight CreateProcess succeeds)
 	extractedName := "sub2api"
 	if runtime.GOOS == "windows" {
@@ -250,18 +227,18 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 	}
 	newBinaryPath := filepath.Join(tempDir, extractedName)
 	if err := s.extractBinary(archivePath, newBinaryPath); err != nil {
-		return fmt.Errorf("extraction failed: %w", err)
+		return updateFailure("EXTRACT", fmt.Errorf("extraction failed: %w", err))
 	}
 
 	// Set executable permission before verification and replacement
 	if err := os.Chmod(newBinaryPath, 0755); err != nil {
-		return fmt.Errorf("chmod failed: %w", err)
+		return updateFailure("VERIFY", fmt.Errorf("chmod failed: %w", err))
 	}
 
 	// Verify executable format, CPU architecture, and runnable preflight check
 	// BEFORE touching the active binary on disk.
 	if err := s.verifyBinary(ctx, newBinaryPath); err != nil {
-		return fmt.Errorf("binary verification failed: %w", err)
+		return updateFailure("VERIFY", fmt.Errorf("binary verification failed: %w", err))
 	}
 
 	// Atomic replacement using rename pattern:
@@ -277,16 +254,16 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 
 	// Step 1: Move current binary to backup
 	if err := os.Rename(exePath, backupPath); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
+		return updateFailure("INSTALL", fmt.Errorf("backup failed: %w", err))
 	}
 
 	// Step 2: Move new binary to target location (atomic, same filesystem)
 	if err := os.Rename(newBinaryPath, exePath); err != nil {
 		// Restore backup on failure
 		if restoreErr := os.Rename(backupPath, exePath); restoreErr != nil {
-			return fmt.Errorf("replace failed and restore failed: %w (restore error: %v)", err, restoreErr)
+			return updateFailure("RESTORE", fmt.Errorf("replace failed and restore failed: %w (restore error: %v)", err, restoreErr))
 		}
-		return fmt.Errorf("replace failed (restored backup): %w", err)
+		return updateFailure("INSTALL", fmt.Errorf("replace failed (restored backup): %w", err))
 	}
 
 	// Success - backup file is kept for rollback capability
@@ -298,16 +275,16 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 func (s *UpdateService) Rollback() error {
 	exePath, err := s.resolveExecutablePath()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return updateFailure("PATH", fmt.Errorf("failed to get executable path: %w", err))
 	}
 
 	backupFile := exePath + ".backup"
 	if _, err := os.Stat(backupFile); os.IsNotExist(err) {
-		return fmt.Errorf("no backup found")
+		return updateFailure("ROLLBACK", fmt.Errorf("no backup found"))
 	}
 
 	if err := sysutil.VerifyBinaryForCurrentPlatform(backupFile); err != nil {
-		return fmt.Errorf("backup binary verification failed: %w", err)
+		return updateFailure("VERIFY", fmt.Errorf("backup binary verification failed: %w", err))
 	}
 
 	// Atomic two-step swap (also safe on platforms that disallow renaming directly over an open executable)
@@ -316,7 +293,7 @@ func (s *UpdateService) Rollback() error {
 	hadCurrent := false
 	if _, statErr := os.Stat(exePath); statErr == nil {
 		if err := os.Rename(exePath, stagingOld); err != nil {
-			return fmt.Errorf("rollback staging failed: %w", err)
+			return updateFailure("ROLLBACK", fmt.Errorf("rollback staging failed: %w", err))
 		}
 		hadCurrent = true
 	}
@@ -325,7 +302,7 @@ func (s *UpdateService) Rollback() error {
 		if hadCurrent {
 			_ = os.Rename(stagingOld, exePath)
 		}
-		return fmt.Errorf("rollback failed: %w", err)
+		return updateFailure("ROLLBACK", fmt.Errorf("rollback failed: %w", err))
 	}
 	if hadCurrent {
 		_ = os.Remove(stagingOld)
@@ -402,7 +379,7 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 		}
 	}
 
-	return s.applyReleaseAssets(ctx, assets)
+	return s.applyReleaseAssets(ctx, target, assets)
 }
 
 // fetchRollbackCandidates fetches recent releases and keeps the newest
@@ -515,7 +492,12 @@ func validateDownloadURL(rawURL string) error {
 
 func (s *UpdateService) verifyChecksum(ctx context.Context, filePath, checksumURL string) error {
 	// Download checksums file
-	checksumData, err := s.githubClient.FetchChecksumFile(ctx, checksumURL)
+	var checksumData []byte
+	err := releaseRead(ctx, func() error {
+		var e error
+		checksumData, e = s.githubClient.FetchChecksumFile(ctx, checksumURL)
+		return e
+	})
 	if err != nil {
 		return fmt.Errorf("failed to download checksums: %w", err)
 	}
@@ -698,12 +680,18 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	var cached struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}
 	if err := json.Unmarshal([]byte(data), &cached); err != nil {
 		return nil, err
+	}
+	// The Redis cache may be shared with an upstream instance. Never reuse an
+	// update response fetched from another repository (including legacy data).
+	if cached.Repository != githubRepo {
+		return nil, fmt.Errorf("cached update repository mismatch")
 	}
 
 	if time.Now().Unix()-cached.Timestamp > updateCacheTTL {
@@ -722,10 +710,12 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
+		Repository  string       `json:"repository"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}{
+		Repository:  githubRepo,
 		Latest:      info.LatestVersion,
 		ReleaseInfo: info.ReleaseInfo,
 		Timestamp:   time.Now().Unix(),
@@ -748,7 +738,57 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
+	// The Leyia suffix starts a new naming era after every legacy Ciciy
+	// revision on the same upstream version. Upstream versions still take
+	// precedence, and unrecognised suffixes retain the old upstream behaviour.
+	_, currentEra, currentRevision := forkRevision(current)
+	_, latestEra, latestRevision := forkRevision(latest)
+	if currentEra < latestEra {
+		return -1
+	}
+	if currentEra > latestEra {
+		return 1
+	}
+	if currentRevision < latestRevision {
+		return -1
+	}
+	if currentRevision > latestRevision {
+		return 1
+	}
 	return 0
+}
+
+// forkRevision returns the upstream version and revision for supported fork
+// suffixes. Ciciy remains recognised for installed and rollback releases;
+// Leyia is the successor name. An unknown or malformed suffix returns era 0.
+func forkRevision(version string) (base string, era, revision int) {
+	base, suffix, found := strings.Cut(version, "-")
+	if !found || normalizeSemver(base) == "" {
+		return "", 0, 0
+	}
+	switch {
+	case strings.HasPrefix(suffix, "ciciy."):
+		era = 1
+		suffix = strings.TrimPrefix(suffix, "ciciy.")
+	case strings.HasPrefix(suffix, "leyia."):
+		era = 2
+		suffix = strings.TrimPrefix(suffix, "leyia.")
+	default:
+		return "", 0, 0
+	}
+	if suffix == "" {
+		return "", 0, 0
+	}
+	for _, char := range suffix {
+		if char < '0' || char > '9' {
+			return "", 0, 0
+		}
+	}
+	revision, err := strconv.Atoi(suffix)
+	if err != nil || revision < 1 {
+		return "", 0, 0
+	}
+	return base, era, revision
 }
 
 func parseVersion(v string) [3]int {

@@ -5,19 +5,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        // 主色调 - Teal/Cyan 青色系
+        // 主色调 - Minimal · Indigo
         primary: {
-          50: '#f0fdfa',
-          100: '#ccfbf1',
-          200: '#99f6e4',
-          300: '#5eead4',
-          400: '#2dd4bf',
-          500: '#14b8a6',
-          600: '#0d9488',
-          700: '#0f766e',
-          800: '#115e59',
-          900: '#134e4a',
-          950: '#042f2e'
+          50: '#f1f3ff',
+          100: '#e5e8ff',
+          200: '#cdd3ff',
+          300: '#a9b3ff',
+          400: '#8995ff',
+          500: '#606bfa',
+          600: '#424be6',
+          700: '#373dcc',
+          800: '#3036a1',
+          900: '#2a307a',
+          950: '#191e50'
         },
         // 辅助色 - 深蓝灰
         accent: {
@@ -28,10 +28,10 @@ export default {
           400: '#94a3b8',
           500: '#64748b',
           600: '#475569',
-          700: '#334155',
-          800: '#1e293b',
-          900: '#0f172a',
-          950: '#020617'
+          700: '#303852',
+          800: '#1e253d',
+          900: '#14192d',
+          950: '#0d1020'
         },
         // 深色模式背景
         dark: {
@@ -42,10 +42,10 @@ export default {
           400: '#94a3b8',
           500: '#64748b',
           600: '#475569',
-          700: '#334155',
-          800: '#1e293b',
-          900: '#0f172a',
-          950: '#020617'
+          700: '#303852',
+          800: '#1e253d',
+          900: '#14192d',
+          950: '#0d1020'
         }
       },
       fontFamily: {
@@ -76,7 +76,7 @@ export default {
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'gradient-primary': 'linear-gradient(135deg, #14b8a6 0%, #0d9488 100%)',
-        'gradient-dark': 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+        'gradient-dark': 'linear-gradient(135deg, #1e253d 0%, #14192d 100%)',
         'gradient-glass':
           'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
         'mesh-gradient':

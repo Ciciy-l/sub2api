@@ -34,6 +34,9 @@ export interface LatencyMetric {
 }
 
 export interface MonitorMetric {
+  has_requests?: boolean
+  has_cache_sample?: boolean
+  success_rate?: number
   success_requests: number
   error_requests: number
   request_count: number

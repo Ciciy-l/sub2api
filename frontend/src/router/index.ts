@@ -4,6 +4,8 @@
  */
 
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { isChannelMonitorV2Mode } from '@/utils/featureFlags'
+import { checkSiteUpdate, isChunkError } from '@/features/siteUpdate/monitor'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
@@ -174,6 +176,18 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: false,
       title: 'Legal Document'
     }
+  },
+  {
+    path: '/help/:topic?', name: 'HelpDesk', component: () => import('@/features/insights/HelpView.vue'),
+    meta: {requiresAuth:true,title:'Help',titleKey:'nav.helpDesk'}
+  },
+  {
+    path: '/billing', name: 'BillingCenter', component: () => import('@/features/connect/BillingView.vue'),
+    meta: { requiresAuth: true, title:'Billing', titleKey:'nav.billingCenter' }
+  },
+  {
+    path: '/connect/:manager(cc-switch|magpie)?', name: 'Connect', component: () => import('@/features/connect/ConnectView.vue'),
+    meta: { requiresAuth: false, title: 'Connect', titleKey: 'nav.connect' }
   },
   {
     path: '/model-plaza',
@@ -755,10 +769,20 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
     // Scroll to saved position when using browser back/forward
     if (savedPosition) {
       return savedPosition
+    }
+    // On the V2 monitor a filter change only replaces the query of the current list.
+    if (
+      to.name === 'ChannelStatus' &&
+      from.name === to.name &&
+      to.path === from.path &&
+      to.hash === from.hash &&
+      isChannelMonitorV2Mode()
+    ) {
+      return false
     }
     // Scroll to top for new routes
     return { top: 0 }
@@ -840,6 +864,10 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   // If route doesn't require auth, allow access
+  if (to.name === 'Connect' && appStore.backendModeEnabled && !authStore.isAdmin) {
+    next('/login')
+    return
+  }
   if (!requiresAuth) {
     // If already authenticated and trying to access login/register, redirect to appropriate dashboard
     if (authStore.isAuthenticated && (to.path === '/login' || to.path === '/register')) {
@@ -931,12 +959,19 @@ router.beforeEach(async (to, _from, next) => {
   // 公共设置可能尚未加载（App.vue 的 onMounted 异步拉取晚于首次导航，且纯静态部署
   // 无 __APP_CONFIG__ 注入）。此时 cachedPublicSettings 为空会把 payment/risk_control
   // 误判为“未启用”而错误拦截，故这里先确保设置加载完成。
-  if ((to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
+  const channelFlag = to.path === '/monitor' ? 'channel_monitor_enabled'
+    : to.path === '/available-channels' ? 'available_channels_enabled' : null
+  if ((channelFlag || to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
     try {
       await appStore.fetchPublicSettings()
     } catch (error) {
       console.warn('Failed to load public settings in route guard', error)
     }
+  }
+
+  if (channelFlag && appStore.publicSettingsLoaded && appStore.cachedPublicSettings?.[channelFlag] === false) {
+    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    return
   }
 
   // Only an explicit value from successfully loaded settings can disable a route.
@@ -972,6 +1007,7 @@ router.beforeEach(async (to, _from, next) => {
   // 简易模式下限制访问某些页面
   if (authStore.isSimpleMode) {
     const restrictedPaths = [
+      '/billing',
       '/admin/subscriptions',
       '/admin/redeem',
       '/subscriptions',
@@ -1022,30 +1058,10 @@ router.afterEach((to) => {
  * Handles dynamic import failures caused by deployment updates
  */
 router.onError((error) => {
+  navigationLoading.endNavigation()
   console.error('Router error:', error)
 
-  // Check if this is a dynamic import failure (chunk loading error)
-  const isChunkLoadError =
-    error.message?.includes('Failed to fetch dynamically imported module') ||
-    error.message?.includes('Loading chunk') ||
-    error.message?.includes('Loading CSS chunk') ||
-    error.name === 'ChunkLoadError'
-
-  if (isChunkLoadError) {
-    // Avoid infinite reload loop by checking sessionStorage
-    const reloadKey = 'chunk_reload_attempted'
-    const lastReload = sessionStorage.getItem(reloadKey)
-    const now = Date.now()
-
-    // Allow reload if never attempted or more than 10 seconds ago
-    if (!lastReload || now - parseInt(lastReload) > 10000) {
-      sessionStorage.setItem(reloadKey, now.toString())
-      console.warn('Chunk load error detected, reloading page to fetch latest version...')
-      window.location.reload()
-    } else {
-      console.error('Chunk load error persists after reload. Please clear browser cache.')
-    }
-  }
+  if (isChunkError(error)) checkSiteUpdate('resource')
 })
 
 export default router

@@ -163,6 +163,18 @@ export default {
 
   // Navigation
   nav: {
+    helpDesk: '帮助与自检',
+    billingCenter: '费用中心',
+    usageDetail: '查看详情',
+    lowQuota: '额度剩余不足或等于 20%',
+    connect: '接入中心',
+    probes: '探测正常',
+    catalogFilters: '筛选分组',
+    pinSidebar: '常驻侧栏',
+    autoHideSidebar: '自动收起侧栏',
+    addShortcut: '固定到顶栏',
+    removeShortcut: '从顶栏移除',
+    moreLinks: '更多',
     dashboard: '仪表盘',
     announcements: '公告',
     apiKeys: 'API 密钥',

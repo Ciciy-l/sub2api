@@ -641,6 +641,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
+import { checkSiteUpdate } from '@/features/siteUpdate/monitor'
 import { buildGatewayUrl } from '@/api/url'
 import {
   performUpdate,
@@ -656,7 +657,7 @@ const GITHUB_REPO = 'Wei-Shaw/sub2api'
 // Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
 const DOCKER_IMAGE = 'weishaw/sub2api'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   version?: string
@@ -752,6 +753,29 @@ async function refreshVersion(force = true) {
   await appStore.fetchVersion(force)
 }
 
+function updateFailureText(error: unknown, fallback: string) {
+  const err = error as { reason?: string; response?: { data?: { reason?: string; message?: string } }; message?: string }
+  const data = err.response?.data ?? err
+  const messages: Record<string, string> = {
+    UPDATE_METADATA: '无法刷新 GitHub 发布信息，请检查网络和 API 限额。',
+    UPDATE_ASSET: '找不到与当前平台匹配的唯一升级包和校验文件。',
+    UPDATE_PATH: '无法定位当前程序，请检查安装路径。',
+    UPDATE_DIRECTORY_READ_ONLY: '当前服务无法在程序目录写入或重命名文件，请检查目录权限和只读挂载。',
+    UPDATE_FILE_MOUNTED: '程序或备份文件被单独挂载，无法原地替换。请通过容器镜像升级。',
+    UPDATE_DISK_FULL: '升级暂存空间不足，请检查磁盘可用空间。',
+    UPDATE_STAGING: '无法创建升级临时目录，请检查程序目录写权限、只读挂载和磁盘空间。',
+    UPDATE_DOWNLOAD: '升级包下载失败，请检查服务器到 GitHub 发布资源的连接。',
+    UPDATE_CHECKSUM: '校验文件获取失败或升级包校验不通过，已停止安装。',
+    UPDATE_EXTRACT: '升级包解压失败，请检查磁盘空间。',
+    UPDATE_VERIFY: '新版程序未通过架构或可执行性检查。',
+    UPDATE_INSTALL: '程序替换失败，请检查目录权限和文件挂载方式。',
+    UPDATE_RESTORE: '替换和自动恢复均失败，重启前请先核对程序与备份。',
+    UPDATE_ROLLBACK: '无法恢复程序，请检查本地备份是否可用。'
+  }
+  if (locale.value.startsWith('zh') && data.reason && messages[data.reason]) return messages[data.reason]
+  return data.message || err.message || fallback
+}
+
 async function handleUpdate() {
   if (updating.value) return
 
@@ -767,8 +791,7 @@ async function handleUpdate() {
     // Clear version cache to reflect update completed
     appStore.clearVersionCache()
   } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    updateError.value = err.response?.data?.message || err.message || t('version.updateFailed')
+    updateError.value = updateFailureText(error, t('version.updateFailed'))
   } finally {
     updating.value = false
   }
@@ -842,8 +865,7 @@ async function handleRollback() {
     // Clear version cache so the next check reflects the rolled-back version
     appStore.clearVersionCache()
   } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    rollbackError.value = err.response?.data?.message || err.message || t('version.rollbackFailed')
+    rollbackError.value = updateFailureText(error, t('version.rollbackFailed'))
   } finally {
     rollingBack.value = false
   }
@@ -880,15 +902,22 @@ async function handleRestart() {
   let nextProbe: ReturnType<typeof setTimeout>
   let probe: AbortController | undefined
 
-  function reload() {
+  function finishProbe(ready: boolean) {
     if (!restarting.value) return
     stopRestartPolling?.()
     restartCountdown.value = 0
-    window.location.reload()
+    if (ready) {
+      closeDropdown()
+      updateSuccess.value = false
+      needRestart.value = false
+      appStore.clearVersionCache()
+      void appStore.fetchVersion(false)
+    }
+    checkSiteUpdate('restart')
   }
 
-  // Preserve the fallback reload even when a reverse proxy stalls a probe.
-  const deadline = setTimeout(reload, initialDelay + (previousBootId ? 30000 : 10000))
+  // A stalled proxy must not leave the restart button busy or force a reload.
+  const deadline = setTimeout(() => finishProbe(false), initialDelay + (previousBootId ? 30000 : 10000))
   stopRestartPolling = () => {
     restarting.value = false
     clearInterval(countdown)
@@ -912,7 +941,7 @@ async function handleRestart() {
         (!previousBootId || bootId !== previousBootId) &&
         (await response.json())?.status === 'ok'
       ) {
-        reload()
+        finishProbe(true)
         return
       }
     } catch {

@@ -163,6 +163,18 @@ export default {
 
   // Navigation
   nav: {
+    helpDesk: 'Help & checks',
+    billingCenter: 'Billing',
+    usageDetail: 'Details',
+    lowQuota: '20% or less quota remaining',
+    connect: 'Connect',
+    probes: 'Operational probes',
+    catalogFilters: 'Filter groups',
+    pinSidebar: 'Keep sidebar open',
+    autoHideSidebar: 'Auto-hide sidebar',
+    addShortcut: 'Add to top bar',
+    removeShortcut: 'Remove from top bar',
+    moreLinks: 'More',
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',

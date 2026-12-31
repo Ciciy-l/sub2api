@@ -1,26 +1,39 @@
 <template>
   <header class="glass sticky top-0 z-30 border-b border-gray-200/50 dark:border-dark-700/50">
-    <div class="flex h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6">
+    <div class="topline">
       <!-- Left: Mobile Menu Toggle + Page Title -->
       <div class="flex shrink-0 items-center gap-2 sm:gap-4">
         <button
           @click="toggleMobileSidebar"
-          class="btn-ghost btn-icon lg:hidden"
+          v-if="!nav.pinned" class="btn-ghost btn-icon"
           :aria-label="t('common.toggleMenu')"
         >
           <Icon name="menu" size="md" />
         </button>
 
-        <div class="hidden lg:block">
-          <h1 class="text-lg font-semibold text-gray-900 dark:text-white">
-            {{ pageTitle }}
-          </h1>
-          <p v-if="pageDescription" class="text-xs text-gray-500 dark:text-dark-400">
-            {{ pageDescription }}
-          </p>
+        <router-link to="/home" class="brand-link">
+          <img v-if="brandLogo" :src="brandLogo" alt="" class="h-8 w-8 object-contain" />
+          <svg v-else width="32" height="32" viewBox="0 0 32 32" fill="var(--leyia-accent)"><path d="M0 25 13 3h7L7 25zm10 0 9-15h7l-9 15zm10 0 5-8h7l-5 8z"/></svg>
+          <span>{{ appStore.siteName }}</span>
+        </router-link>
+      </div>
+      <div ref="linkArea" class="link-area">
+      <div class="measure-clip" inert aria-hidden="true">
+        <div ref="measure" class="measure-links">
+          <span v-for="item in nav.shortcuts" :key="item.path" :class="{current:route.path===item.path.split('?')[0]}">{{ item.label }}</span>
+          <span>{{ t('nav.moreLinks') }} ▾</span>
         </div>
       </div>
-
+      <nav v-if="nav.shortcuts.length" class="primary-links" @keydown.esc="closeMore">
+        <router-link v-for="item in nav.shortcuts.slice(0, directCount)" :key="item.path" :to="item.path" :title="item.label">{{ item.label }}</router-link>
+        <details v-if="nav.shortcuts.length > directCount" ref="more" class="shortcut-more" @focusout="onFocusOut">
+          <summary>{{ t('nav.moreLinks') }} ▾</summary>
+          <div class="shortcut-popover">
+            <router-link v-for="item in nav.shortcuts.slice(directCount)" :key="item.path" :to="item.path" @click="closeMore">{{ item.label }}</router-link>
+          </div>
+        </details>
+      </nav>
+      </div>
       <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
       <div class="flex min-w-0 items-center gap-1 sm:gap-3">
         <!-- Announcement Bell -->
@@ -37,18 +50,6 @@
           <Icon name="book" size="sm" />
           <span class="hidden sm:inline">{{ t('nav.docs') }}</span>
         </a>
-
-        <!-- Model Plaza Entry (icon only below sm) -->
-        <router-link
-          v-if="user && modelPlazaEnabled"
-          :to="{ path: '/model-plaza', query: { embedded: '1' } }"
-          :title="t('nav.modelPlaza')"
-          :aria-label="t('nav.modelPlaza')"
-          class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
-        >
-          <Icon name="grid" size="sm" />
-          <span class="hidden sm:inline">{{ t('nav.modelPlaza') }}</span>
-        </router-link>
 
         <!-- Language Switcher -->
         <LocaleSwitcher />
@@ -249,10 +250,22 @@
       </div>
     </div>
   </header>
+        <div class="workspace-heading">
+          <div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-white">
+            {{ pageTitle }}
+          </h1>
+          <p v-if="pageDescription" class="text-xs text-gray-500 dark:text-dark-400">
+            {{ pageDescription }}
+          </p>
+          </div>
+          <slot name="actions" />
+        </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useNavigation } from './navigation'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -277,9 +290,53 @@ const onboardingStore = useOnboardingStore()
 const user = computed(() => authStore.user)
 const dropdownOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
+const nav = useNavigation()
+const more = ref<HTMLDetailsElement>()
+const linkArea = ref<HTMLElement>()
+const measure = ref<HTMLElement>()
+const directCount = ref(0)
+function fitLinks() {
+  if (!linkArea.value || !measure.value) return
+  const widths = Array.from(measure.value.children, node => node.getBoundingClientRect().width)
+  const moreWidth = widths.pop() ?? 0
+  const gap = parseFloat(getComputedStyle(measure.value).columnGap) || 0
+  const available = linkArea.value.getBoundingClientRect().width
+  // The measuring strip never depends on the number of visible links.
+  let used = widths.reduce((sum, w) => sum + w + gap, -gap)
+  let count = widths.length
+  if (used > available) {
+    used += moreWidth + gap
+    while (count && used > available) used -= widths[--count] + gap
+  }
+  directCount.value = count
+}
+watch(() => [nav.shortcuts, route.path], fitLinks, {flush:'post'})
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  fitLinks()
+  if (typeof ResizeObserver !== 'undefined' && linkArea.value && measure.value) {
+    observer = new ResizeObserver(fitLinks)
+    observer.observe(linkArea.value)
+    observer.observe(measure.value)
+  }
+  document.fonts?.addEventListener('loadingdone', fitLinks)
+  window.addEventListener('resize', fitLinks)
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  document.fonts?.removeEventListener('loadingdone', fitLinks)
+  window.removeEventListener('resize', fitLinks)
+})
+function closeMore() {
+  if (more.value) more.value.open = false
+}
+function onFocusOut(event: FocusEvent) {
+  if (event.relatedTarget && !more.value?.contains(event.relatedTarget as Node)) closeMore()
+}
+const brandLogo = computed(() => sanitizeUrl(appStore.siteLogo || '', { allowRelative: true, allowDataUrl: true }))
 const contactInfo = computed(() => appStore.contactInfo)
 const docUrl = computed(() => sanitizeUrl(appStore.docUrl))
-const modelPlazaEnabled = computed(() => isFeatureFlagEnabled(FeatureFlags.modelPlaza))
+
 const avatarUrl = computed(() => user.value?.avatar_url?.trim() || '')
 const availableBalance = computed(() => Number(user.value?.balance || 0))
 const frozenBalance = computed(() => Number(user.value?.frozen_balance || 0))

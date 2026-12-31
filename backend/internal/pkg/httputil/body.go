@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/leyia/hooks"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -68,6 +69,7 @@ func (p *PrereadBody) Bytes() []byte {
 // reader 是否已被消费——见 PrereadBody 的文档说明。
 func ReadRequestBodyWithPrealloc(req *http.Request) ([]byte, error) {
 	body, err := readRequestBodyWithBudget(req)
+	hooks.ObserveBody(req, len(body.data), err)
 	return body.data, err
 }
 
@@ -219,6 +221,7 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 		return nil, err
 	}
 	normalized, err := normalizeLenientJSONRequestBody(req.Context(), body.data, maxNormalizedBytes)
+	hooks.ObserveBody(req, len(body.data), err)
 	if err != nil || normalized.charged > 0 {
 		body.release(req.Context())
 	}

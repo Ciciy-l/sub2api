@@ -89,6 +89,9 @@ type ChannelMonitorV2Filter struct {
 }
 
 type ChannelMonitorV2Metric struct {
+	// Preserve measured zeros when absolute counters are redacted.
+	HasRequests              bool                    `json:"has_requests"`
+	HasCacheSample           bool                    `json:"has_cache_sample"`
 	SuccessRequests          int64                   `json:"success_requests"`
 	ErrorRequests            int64                   `json:"error_requests"`
 	RequestCount             int64                   `json:"request_count"`

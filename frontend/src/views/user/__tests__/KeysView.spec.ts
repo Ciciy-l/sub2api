@@ -1,3 +1,7 @@
+import {selection} from '@/features/connect/clients'
+const navigate = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({push:navigate}) }))
+vi.mock('@/stores/auth', () => ({useAuthStore: () => ({user:{id:1}})}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -58,6 +62,11 @@ const messages: Record<string, string> = {
   'keys.usage': 'Usage',
 }
 
+const {smartIndex,smartDetail,smartReceipt} = vi.hoisted(() => ({smartIndex:vi.fn(),smartDetail:vi.fn(),smartReceipt:vi.fn()}))
+vi.mock('@/api/smartKeys', async (original) => ({
+  ...await original<typeof import('@/api/smartKeys')>(), smartIndex,smartDetail,smartReceipt,
+}))
+
 vi.mock('@/api', () => ({
   keysAPI: {
     list: listKeys,
@@ -103,6 +112,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      locale: {value:'en'},
       t: (key: string) => messages[key] ?? key,
     }),
   }
@@ -173,6 +183,7 @@ const DataTableStub = {
           <slot name="cell-id" :value="row.id" :row="row" />
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
+        <slot name="cell-group" :row="row" />
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
@@ -223,8 +234,9 @@ const IconStub = {
   template: '<span data-test="icon">{{ name }}</span>',
 }
 
-const mountView = async () => {
+const mountView = async (groupMenuHost?: HTMLElement) => {
   const wrapper = mount(KeysView, {
+    attachTo: groupMenuHost,
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
@@ -240,13 +252,13 @@ const mountView = async () => {
         EmptyState: true,
         Select: SelectStub,
         SearchInput: SearchInputStub,
-        Icon: IconStub,
+        Icon: groupMenuHost ? false : IconStub,
         UseKeyModal: true,
         BulkEditKeysModal: true,
         EndpointPopover: true,
-        GroupBadge: true,
-        GroupOptionItem: true,
-        Teleport: true,
+        GroupBadge: !groupMenuHost,
+        GroupOptionItem: !groupMenuHost,
+        Teleport: !groupMenuHost,
       },
     },
   })
@@ -273,6 +285,8 @@ describe('user KeysView column settings', () => {
   beforeEach(() => {
     localStorage.clear()
 
+    sessionStorage.clear();smartReceipt.mockReset();smartDetail.mockReset()
+    smartIndex.mockReset().mockResolvedValue({available:false,active:{}})
     listKeys.mockReset()
     updateKey.mockReset()
     vi.mocked(keysAPI.create).mockReset()
@@ -298,6 +312,54 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([])
     getUserGroupRates.mockResolvedValue({})
     isCurrentStep.mockReturnValue(false)
+  })
+
+  it.each(['badge', 'arrow'])('keeps the ordinary group menu open when the %s click bubbles to document', async (part) => {
+    const groups = ['Personal GPT', 'Other group'].map((name, i) => ({
+      id: 31 + i, name, platform: 'openai', status: 'active', subscription_type: 'standard', rate_multiplier: 0.12,
+    }))
+    const key = { ...createApiKey(), group_id: 31, group: groups[0] }
+    listKeys.mockResolvedValue({ items: [key], total: 1, page: 1, pages: 1 })
+    smartIndex.mockResolvedValue({ contract: 2, available: true, active: {} })
+    getAvailableGroups.mockResolvedValue(groups)
+    getUserGroupRates.mockResolvedValue({ 31: 0 })
+    // Detached mounts miss the document listener that closes the teleported menu.
+    const host = document.body.appendChild(document.createElement('div'))
+    const wrapper = await mountView(host)
+    const bubbled = vi.fn()
+    document.addEventListener('click', bubbled)
+    try {
+      const cell = wrapper.get('[data-testid="key-group-cell"]')
+      const trigger = cell.get('button')
+      expect(trigger.get('.line-through').text()).toBe('0.12x')
+      expect(trigger.get('.font-bold').text()).toBe('0x')
+      const target = part === 'badge'
+        ? trigger.findAll('span').find(el => el.text() === 'Personal GPT')!
+        : trigger.get('button > svg > path')
+      const option = () => Array.from(document.body.querySelectorAll('button')).find(el =>
+        !host.contains(el) && el.textContent?.includes('Other group'))
+      await target.trigger('click')
+      expect(bubbled).toHaveBeenCalledOnce()
+      expect(option()).toBeDefined()
+      document.body.click()
+      await nextTick()
+      expect(option()).toBeUndefined()
+      expect(updateKey).not.toHaveBeenCalled()
+      await target.trigger('click')
+      option()!.click()
+      await flushPromises()
+      expect(updateKey).toHaveBeenCalledTimes(1)
+      expect(updateKey).toHaveBeenCalledWith(key.id, { group_id: 32 })
+      expect(option()).toBeUndefined()
+      await cell.get('[aria-haspopup="dialog"]').trigger('click')
+      expect(wrapper.find('[data-testid="smart-key-dialog"]').exists()).toBe(true)
+      expect(option()).toBeUndefined()
+      expect(updateKey).toHaveBeenCalledTimes(1)
+    } finally {
+      document.removeEventListener('click', bubbled)
+      wrapper.unmount()
+      host.remove()
+    }
   })
 
   it.each([
@@ -326,21 +388,11 @@ describe('user KeysView column settings', () => {
       await importButton.trigger('click')
       await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).toHaveBeenCalledTimes(1)
-      expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
-      const params = new URL(open.mock.calls[0][0] as string).searchParams
-      expect(params.get('app')).toBe(app)
-
-      if (webSocket === undefined) {
-        expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
-        expect(params.has('config')).toBe(false)
-      } else {
-        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
-        const [, provider] = config.split('[model_providers.sub2api]\n')
-        expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
-        expect(provider).toContain(`base_url = "${window.location.origin}"`)
-        expect(provider).toContain('experimental_bearer_token = "sk-test-key"')
-      }
+      expect(open).not.toHaveBeenCalled()
+      expect(navigate).toHaveBeenCalledWith('/connect')
+      expect(selection.value?.client).toBe(app)
+      expect(selection.value).not.toHaveProperty('key')
+      expect(selection.value?.ws).toBe(!!webSocket)
     } finally {
       open.mockRestore()
       wrapper.unmount()
@@ -374,19 +426,10 @@ describe('user KeysView column settings', () => {
 
       await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).toHaveBeenCalledTimes(1)
-      const params = new URL(open.mock.calls[0][0] as string).searchParams
-      expect(params.get('app')).toBe(app)
-
-      if (app === 'claude' || app === 'gemini') {
-        expect(params.get('endpoint')).toBe(window.location.origin)
-        expect(params.has('config')).toBe(false)
-      } else {
-        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
-        const [, provider] = config.split('[model_providers.sub2api]\n')
-        expect(provider).toContain('\nsupports_websockets = false\n')
-        expect(provider).toContain(`base_url = "${window.location.origin}"`)
-      }
+      expect(open).not.toHaveBeenCalled()
+      expect(navigate).toHaveBeenCalledWith('/connect')
+      expect(selection.value?.client).toBe(app)
+      expect(selection.value).not.toHaveProperty('key')
     } finally {
       open.mockRestore()
       wrapper.unmount()
@@ -427,6 +470,7 @@ describe('user KeysView column settings', () => {
     await wrapper.get('#key-form').trigger('submit')
     await flushPromises()
     expect(updateKey).toHaveBeenNthCalledWith(2, key.id, expect.objectContaining({ name: 'Unsaved name', status: formStatus }))
+    expect(updateKey.mock.calls[1][1]).not.toHaveProperty('group_id')
     wrapper.unmount()
   })
 
@@ -679,6 +723,125 @@ describe('user KeysView column settings', () => {
       getAvailableGroups.mockResolvedValue(availableGroups)
     })
 
+    const smartGroups = [1,2,3].map(id => ({...availableGroups[0],id,status:'active',name:'Group '+id}))
+    it('uses the same inline entry label in both modes', async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{2:'cost'}})
+      listKeys.mockResolvedValue({items:[1,2].map(id=>({...createApiKey(),id,group_id:id,group:smartGroups[id-1]})),total:2,page:1,pages:1})
+      const wrapper=await mountView()
+      const cells=wrapper.findAll('[data-testid="key-group-cell"]')
+      expect(cells).toHaveLength(2)
+      for(const cell of cells){
+        expect(cell.classes()).toContain('inline-flex')
+        expect(cell.get('[aria-haspopup="dialog"]').text()).toContain('Smart key')
+        expect(cell.text()).not.toContain('keys.selectGroup')
+      }
+      expect(cells[0].get('[aria-haspopup="dialog"]').attributes('aria-label')).toContain('off')
+      expect(cells[1].get('[aria-haspopup="dialog"]').attributes('aria-label')).toContain('on')
+    })
+    it('creates a smart key from multiple picks without first picking an ordinary group', async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Smart demo')
+      const toggle=w.get('[data-testid=smart-create] [role=switch]')
+      expect(toggle.attributes('aria-checked')).toBe('false')
+      await toggle.trigger('click')
+      expect(groupSelect(w).exists()).toBe(false)
+      await w.get('[data-group="2"]').trigger('click')
+      await w.get('#key-form').trigger('submit')
+      expect(keysAPI.create).not.toHaveBeenCalled()
+      await w.get('[data-group="1"]').trigger('click')
+      const duration = w.get('[data-testid="sticky-duration"]')
+      expect(duration.get('[aria-pressed="true"]').text()).toBe('15 min')
+      await duration.findAll('button')[1].trigger('click')
+      await w.get('.set-base').trigger('click')
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      expect(keysAPI.create).toHaveBeenCalledTimes(1)
+      const args=vi.mocked(keysAPI.create).mock.calls[0]
+      expect(args[1]).toBe(1)
+      expect(args[8]).toMatchObject({primary:1,groups:[2,1],enabled:true,allow_higher:false,sticky:true,sticky_minutes:10})
+    })
+    it('does not send smart choices after returning to regular mode',async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Plain demo')
+      await groupSelect(w).vm.$emit('update:modelValue',3)
+      const toggle=w.get('[data-testid=smart-create] [role=switch]')
+      await toggle.trigger('click');await w.get('[data-group="1"]').trigger('click');await toggle.trigger('click')
+      expect(groupSelect(w).props('modelValue')).toBe(3)
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      const args=vi.mocked(keysAPI.create).mock.calls[0]
+      expect(args[1]).toBe(3);expect(args).toHaveLength(8)
+    })
+
+    it('keeps operation identity when receipt and verification both time out',async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      vi.mocked(keysAPI.create).mockRejectedValue({status:0});smartReceipt.mockRejectedValue({status:0})
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Retry')
+      await w.get('[data-testid=smart-create] [role=switch]').trigger('click')
+      for(const id of [1,2]) await w.get('[data-group="'+id+'"]').trigger('click')
+      await w.findAll('button').find(b=>b.text()==='Speed')!.trigger('click')
+      for(const i of [1,2]) {await w.get('#key-form').trigger('submit');await flushPromises();expect(keysAPI.create).toHaveBeenCalledTimes(i)}
+      const [a,b]=vi.mocked(keysAPI.create).mock.calls
+      expect(a[9]).toBeTruthy();expect(b[9]).toEqual(a[9]);expect(a[8]).toMatchObject({strategy:'speed',allow_higher:true})
+      expect(showSuccess).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem('leyia:smart-create:1')).toBe(a[9])
+    })
+    it('does not confirm a changed quota with a lost conflict and an older receipt',async()=>{
+      smartIndex.mockResolvedValue({contract:2,available:true,active:{}})
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      vi.mocked(keysAPI.create).mockRejectedValue({status:0})
+      smartReceipt.mockRejectedValueOnce({status:0}).mockRejectedValueOnce({status:0}).mockRejectedValueOnce({status:409})
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Never overwrite')
+      await w.get('[data-testid=smart-create] [role=switch]').trigger('click')
+      for(const id of [1,2]) await w.get('[data-group="'+id+'"]').trigger('click')
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      await getButtonByText(w,'Check receipt').trigger('click');await flushPromises()
+      const quota=w.findAll('input[step="0.01"]')[0]
+      await quota.setValue('1');await w.get('#key-form').trigger('submit');await flushPromises()
+      const op=smartReceipt.mock.calls[0][0]
+      expect(smartReceipt.mock.calls[0][1].quota).toBeUndefined()
+      expect(smartReceipt).toHaveBeenLastCalledWith(op,expect.objectContaining({name:'Never overwrite',quota:1}))
+      expect(w.text()).toContain('Draft not applied')
+      expect(showSuccess).not.toHaveBeenCalled()
+      expect((quota.element as HTMLInputElement).value).toBe('1')
+      expect(sessionStorage.getItem('leyia:smart-create:1')).toBe(op)
+      expect(smartDetail).not.toHaveBeenCalled()
+      smartReceipt.mockResolvedValueOnce(71)
+      await getButtonByText(w,'Check receipt').trigger('click');await flushPromises()
+      expect(w.text()).toContain('#71')
+      expect(w.text()).toContain('Draft not verified')
+      expect(w.text()).toContain('this tab')
+      expect(sessionStorage.getItem('leyia:smart-create:1')).toBe(op)
+      expect((quota.element as HTMLInputElement).value).toBe('1')
+      expect(showSuccess).not.toHaveBeenCalled()
+    })
+    it('requires an explicit separate creation if switching to regular mode with an unresolved operation',async()=>{
+      sessionStorage.setItem('leyia:smart-create:1',crypto.randomUUID())
+      getAvailableGroups.mockResolvedValue(smartGroups)
+      const w=await openCreate()
+      await w.get('[data-tour="key-form-name"]').setValue('Separate')
+      await groupSelect(w).vm.$emit('update:modelValue',1)
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      expect(keysAPI.create).not.toHaveBeenCalled()
+      await getButtonByText(w,'Start a separate key').trigger('click')
+      await w.get('#key-form').trigger('submit');await flushPromises()
+      expect(keysAPI.create).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(keysAPI.create).mock.calls[0]).toHaveLength(8)
+    })
+    it('leaves a new draft untouched after a late success for a closed dialog',async()=>{
+      let finish!:(k:ApiKey)=>void
+      vi.mocked(keysAPI.create).mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+      const w=await openCreate();await groupSelect(w).vm.$emit('update:modelValue',1)
+      await w.get('#key-form').trigger('submit');await w.get('[data-test="close-dialog"]').trigger('click')
+      await w.get('[data-tour="keys-create-btn"]').trigger('click');await w.get('[data-tour="key-form-name"]').setValue('New draft')
+      finish(createApiKey());await flushPromises()
+      expect((w.get('[data-tour="key-form-name"]').element as HTMLInputElement).value).toBe('New draft')
+    })
     it('classifies all configured platforms and retains the complete table filter', async () => {
       const wrapper = await openCreate()
       expect(wrapper.findAll('input[name="key-provider"]')).toHaveLength(4)

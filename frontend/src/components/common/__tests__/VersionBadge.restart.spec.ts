@@ -1,7 +1,8 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { restartService } = vi.hoisted(() => ({ restartService: vi.fn() }))
+const { restartService, checkSiteUpdate } = vi.hoisted(() => ({ restartService: vi.fn(), checkSiteUpdate: vi.fn() }))
+vi.mock('@/features/siteUpdate/monitor', () => ({ checkSiteUpdate }))
 vi.mock('@/api/admin/system', () => ({
   restartService,
   performUpdate: vi.fn().mockResolvedValue({ need_restart: true })
@@ -28,6 +29,7 @@ describe('VersionBadge restart', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://backend.example/api/v1/')
     vi.stubGlobal('fetch', fetchHealth.mockReset())
     restartService.mockReset()
+    checkSiteUpdate.mockReset()
     reload.mockReset()
   })
 
@@ -71,9 +73,12 @@ describe('VersionBadge restart', () => {
     await restart('old')
     await vi.advanceTimersByTimeAsync(1600)
     expect(fetchHealth).toHaveBeenCalledWith('https://backend.example/health', expect.objectContaining({ cache: 'no-store' }))
+    expect(checkSiteUpdate).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(500)
-    expect(reload).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledWith('restart')
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('uses the gateway for a legacy restart without a boot ID', async () => {
@@ -81,7 +86,9 @@ describe('VersionBadge restart', () => {
     await restart()
     await vi.advanceTimersByTimeAsync(8000)
     expect(fetchHealth.mock.calls[0][0]).toBe('https://backend.example/health')
-    expect(reload).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledWith('restart')
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('allows a rollback to a healthy legacy worker after a stalled probe', async () => {
@@ -93,16 +100,21 @@ describe('VersionBadge restart', () => {
     await restart('old')
     await vi.advanceTimersByTimeAsync(3600)
     expect(fetchHealth).toHaveBeenCalledTimes(2)
-    expect(reload).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledWith('restart')
+    expect(reload).not.toHaveBeenCalled()
   })
 
-  it('keeps the fallback reload bounded even if the old worker stays healthy', async () => {
+  it('checks the build without claiming success even if the old worker stays healthy', async () => {
     fetchHealth.mockImplementation(() => healthy('old'))
     await restart('old')
     await vi.advanceTimersByTimeAsync(30000)
+    expect(checkSiteUpdate).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(10000)
-    expect(reload).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).toHaveBeenCalledWith('restart')
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('stops pending probes when the badge is unmounted', async () => {
@@ -114,6 +126,7 @@ describe('VersionBadge restart', () => {
     expect(fetchHealth.mock.calls[0][1].signal.aborted).toBe(true)
     await vi.advanceTimersByTimeAsync(31000)
     expect(fetchHealth).toHaveBeenCalledOnce()
+    expect(checkSiteUpdate).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
   })
 })

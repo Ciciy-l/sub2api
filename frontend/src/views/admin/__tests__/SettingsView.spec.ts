@@ -728,6 +728,29 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  it("keeps mobile save in the tab strip and respects tabs with their own save action", async () => {
+    const original = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 767px)", media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    getSettings.mockResolvedValue({ ...baseSettingsResponse });
+    const wrapper = mountView();
+    try {
+      await flushPromises();
+      const save = '.settings-tabs-shell button[type="submit"]';
+      expect(wrapper.find(save).exists()).toBe(true);
+      expect(wrapper.find('.settings-save-dock').exists()).toBe(false);
+      await wrapper.get('#settings-tab-backup').trigger('click');
+      expect(wrapper.find(save).exists()).toBe(false);
+      await wrapper.get('#settings-tab-general').trigger('click');
+      expect(wrapper.get(save).attributes('disabled')).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+      vi.stubGlobal("matchMedia", original);
+    }
+  });
+
   it("loads and saves the open button visibility for each custom menu", async () => {
     const menuItems = [
       { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "user", sort_order: 0 },

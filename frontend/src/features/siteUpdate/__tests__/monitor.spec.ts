@@ -11,6 +11,11 @@ function shell(id = next) {
     '<script type="module" crossorigin src="/assets/index-' + id + '.js"></script>' +
     '</head><body><div id="app"></div></body></html>'
 }
+const moduleTag = (src: string) => '<script type="module" src="' + src + '"></script>'
+const cdn = moduleTag('https://static.cloudflareinsights.com/beacon.min.js')
+const unrelated = moduleTag('/assets/metrics-changed.js') + moduleTag('/unknown')
+const externalEntry = moduleTag('https://cdn.invalid' + script)
+
 function response(html = shell(), options: Partial<Response> = {}) {
   return {
     status: 200, redirected: false, url: location.origin + '/',
@@ -67,6 +72,45 @@ describe('deployed frontend entry', () => {
     expect(entryId(doc)).toBeUndefined()
   })
 
+  it.each([
+    ['before', cdn + shell(old)],
+    ['after', shell(old) + cdn],
+    ['unrelated modules on both sides', unrelated + shell(old) + externalEntry],
+    ['absolute same-origin URL', shell(old).replace('/assets/', location.origin + '/assets/')]
+  ])('recognises the running entry with %s', (_case, html) => {
+    expect(entryId(new DOMParser().parseFromString(html, 'text/html'))).toBe(old)
+  })
+
+  it.each([
+    '//cdn.invalid' + script, 'https://cdn.invalid' + script, location.origin + '.invalid' + script,
+    'https://user@cdn.invalid' + script, '/other' + script, '/assets/../assets/index-' + next + '.js',
+    script + '?v=1', script + '#other', '/assets/index-short.js', './assets/index-' + next + '.js'
+  ])('does not use a lookalike as the app entry (%s)', src => {
+    const doc = new DOMParser().parseFromString(shell().replace(script, src) + cdn, 'text/html')
+    expect(entryId(doc)).toBeUndefined()
+  })
+
+  it('rejects duplicate or mixed local entries, even if the hashes match', () => {
+    for (const src of [script, location.origin + script, '/assets/index-' + old + '.js']) {
+      const doc = new DOMParser().parseFromString(shell() + cdn + moduleTag(src), 'text/html')
+      expect(entryId(doc)).toBeUndefined()
+    }
+  })
+
+  it('ignores a third-party-only change and confirms the same new app across different injections', async () => {
+    request.mockResolvedValueOnce(response(cdn + shell(old) + externalEntry))
+    stop = watchSite(old, notify)
+    await settle()
+    expect(request).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+    request.mockResolvedValueOnce(response(unrelated + shell() + cdn))
+      .mockResolvedValueOnce(response(externalEntry + shell() + unrelated)).mockResolvedValueOnce(asset())
+    checkSiteUpdate('restart')
+    await settle()
+    expect(notify.mock.calls).toEqual([[next]])
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/', '/', '/', script])
+  })
+
   it('ignores injected version, nonce and foreground bursts and polls visible tabs slowly', async () => {
     stop = watchSite(old, notify)
     focus()
@@ -108,7 +152,7 @@ describe('deployed frontend entry', () => {
     ['challenge', response('<div id="app"></div>')],
     ['unrelated site', response(shell().replace('leyia-frontend', 'unknown'))],
     ['missing root', response(shell().replace('id="app"', 'id="other"'))],
-    ['ambiguous modules', response(shell() + '<script type="module" src="/unknown"></script>')],
+    ['ambiguous entries', response(shell() + moduleTag('/assets/index-' + old + '.js'))],
     ['foreign script', response(shell().replace('/assets/', '//other.invalid/assets/'))],
     ['foreign base', response(shell() + '<base href="https://other.invalid/">')]
   ])('ignores %s', async (_name, first) => {

@@ -81,6 +81,8 @@ onUnmounted(() => {
   text-align: center;
   overscroll-behavior: contain;
 }
+/* The page tour disables pointer events on every descendant, including modals. */
+.site-update[open], .site-update[open] button { pointer-events: auto }
 .site-update::backdrop { background: #070e266b; backdrop-filter: blur(4px) }
 :global(html:has(.site-update[open])) { overflow: hidden }
 .update-icon {

@@ -3,12 +3,22 @@ const entryPath = /^\/assets\/index-([\w-]{8,64})\.js$/
 const refreshParam = '__leyia_refresh'
 
 export function entryId(root: ParentNode): string | undefined {
-  const scripts = root.querySelectorAll('script[type="module"][src]')
-  if (
-    scripts.length !== 1 || root.querySelector('base') || !root.querySelector('#app') ||
-    !root.querySelector('meta[name="leyia-frontend"][content="sub2api"]')
-  ) return
-  return entryPath.exec(scripts[0].getAttribute('src') ?? '')?.[1]
+  if (root.querySelector('base') || !root.querySelector('#app') ||
+    !root.querySelector('meta[name="leyia-frontend"][content="sub2api"]')) return
+
+  // CDN modules may precede or follow the app. Match the raw Vite URL in both
+  // the live document and the inert template, without resolving relative paths.
+  let entry: string | undefined
+  for (const script of root.querySelectorAll('script[type="module"][src]')) {
+    if (!(script instanceof HTMLScriptElement)) continue
+    const src = script.getAttribute('src') ?? ''
+    const path = src.startsWith(location.origin + '/') ? src.slice(location.origin.length) : src
+    const id = entryPath.exec(path)?.[1]
+    if (!id) continue
+    if (entry) return
+    entry = id
+  }
+  return entry
 }
 
 async function probe(path: string, method: 'GET' | 'HEAD') {

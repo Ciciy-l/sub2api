@@ -9,6 +9,7 @@ vi.mock('../monitor', async importOriginal => ({
 
 afterEach(() => {
   document.body.replaceChildren()
+  vi.resetModules()
   vi.restoreAllMocks()
 })
 
@@ -27,4 +28,18 @@ it('offers a manual same-site retry on an empty initial route, without a false u
   expect(retry.rel).toBe('noreferrer')
   expect(retry.textContent).toContain('重试')
   expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('starts with the original entry even when a CDN module is injected before startup', async () => {
+  document.body.innerHTML = '<meta name="leyia-frontend" content="sub2api"><div id="app"></div>' +
+    '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js"></script>' +
+    '<script type="module" src="/assets/index-Mpx9oEm7.js"></script>'
+  const monitor = await import('../monitor')
+  await import('../start')
+  const extra = document.createElement('script')
+  extra.type = 'module'
+  extra.src = '/analytics.js'
+  document.body.prepend(extra)
+  expect(monitor.watchSite).toHaveBeenCalledOnce()
+  expect(monitor.watchSite).toHaveBeenCalledWith('Mpx9oEm7', expect.any(Function), undefined)
 })
